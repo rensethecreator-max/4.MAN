@@ -18,6 +18,8 @@ import {
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, sql } from "drizzle-orm";
+import { enqueueJob } from "./queue/publish-queue";
+import { isQueueEnabled } from "./queue/config";
 
 export interface IStorage {
   // Engines
@@ -215,7 +217,19 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createPublishJob(job: InsertPublishJob): Promise<PublishJob> {
+    // CRITICAL: Insert job to DB first, BEFORE attempting to enqueue
+    // This ensures job creation always succeeds regardless of queue availability
     const [created] = await db.insert(publishJobs).values(job).returning();
+    
+    // AFTER successful DB commit, try to enqueue (outside transaction scope)
+    // This way Redis failures don't block job creation
+    const result = await enqueueJob(created.id);
+    if (result.success) {
+      console.log(`[Storage] Job ${created.id} created and enqueued`);
+    } else {
+      console.warn(`[Storage] Job ${created.id} created but not enqueued - use manual processing. Reason: ${result.error}`);
+    }
+    
     return created;
   }
 

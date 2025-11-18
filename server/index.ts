@@ -1,6 +1,9 @@
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
+import { startWorker, stopWorker } from "./queue/worker";
+import { closeRedisConnections } from "./queue/config";
+import { closeQueue } from "./queue/publish-queue";
 
 const app = express();
 
@@ -47,6 +50,23 @@ app.use((req, res, next) => {
 });
 
 (async () => {
+  // Initialize queue worker BEFORE starting server to avoid race conditions
+  // This ensures the worker is ready before any job creation requests come in
+  try {
+    log("[Queue] Initializing queue worker...");
+    const worker = await startWorker();
+    if (worker) {
+      log("[Queue] Worker initialized successfully - ready to process jobs");
+    } else {
+      log("[Queue] Queue system disabled (Redis not available)");
+      log("[Queue] Jobs will be created in DB but not auto-processed");
+      log("[Queue] Use /api/publish-jobs/:id/process for manual processing");
+    }
+  } catch (error) {
+    console.error("[Queue] Failed to initialize worker:", error instanceof Error ? error.message : error);
+    log("[Queue] Continuing without queue system - jobs will need manual processing");
+  }
+
   const server = await registerRoutes(app);
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
@@ -77,5 +97,39 @@ app.use((req, res, next) => {
     reusePort: true,
   }, () => {
     log(`serving on port ${port}`);
+    log("[Server] Ready to accept requests");
   });
+
+  // Graceful shutdown
+  const shutdown = async () => {
+    log("Shutting down gracefully...");
+    try {
+      // Stop worker first
+      await stopWorker();
+      
+      // Close queue connections
+      await closeQueue();
+      
+      // Close all Redis connections
+      await closeRedisConnections();
+      
+      // Close HTTP server
+      server.close(() => {
+        log("Server closed");
+        process.exit(0);
+      });
+      
+      // Force exit after 10 seconds if graceful shutdown hangs
+      setTimeout(() => {
+        console.error("Forced shutdown after timeout");
+        process.exit(1);
+      }, 10000);
+    } catch (error) {
+      console.error("Error during shutdown:", error);
+      process.exit(1);
+    }
+  };
+
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
 })();

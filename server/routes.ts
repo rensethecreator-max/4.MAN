@@ -9,6 +9,14 @@ import {
   insertContentItemSchema,
   insertPublishJobSchema,
 } from "@shared/schema";
+import { 
+  enqueueJob, 
+  enqueueMultipleJobs, 
+  getQueueStats, 
+  pauseQueue, 
+  resumeQueue 
+} from "./queue/publish-queue";
+import { isQueueEnabled } from "./queue/config";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // ===== ENGINES =====
@@ -233,6 +241,37 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Enqueue a single job
+  app.post("/api/publish-jobs/:id/enqueue", async (req, res) => {
+    try {
+      const jobId = req.params.id;
+      const job = await storage.getPublishJob(jobId);
+      
+      if (!job) {
+        return res.status(404).json({ message: "Job not found" });
+      }
+
+      const result = await enqueueJob(jobId, req.body);
+      if (result.success) {
+        res.json({ message: "Job enqueued successfully", jobId });
+      } else if (result.manualProcessing) {
+        res.status(503).json({ 
+          message: `Queue system is unavailable. ${result.error}. Use /api/publish-jobs/:id/process for manual processing.`,
+          jobId,
+          manualProcessing: true
+        });
+      } else {
+        res.status(503).json({ 
+          message: `Failed to enqueue job. ${result.error}`,
+          jobId
+        });
+      }
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Manual processing endpoint - always processes directly, never enqueues
   app.post("/api/publish-jobs/:id/process", async (req, res) => {
     try {
       const jobId = req.params.id;
@@ -242,12 +281,101 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Job not found" });
       }
 
-      // Start processing in the background
-      processPublishJob(jobId).catch((error) => {
-        console.error(`[Routes] Error processing job ${jobId}:`, error);
-      });
+      await processPublishJob(jobId);
+      res.json({ message: "Job processed successfully", jobId });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
 
-      res.json({ message: "Job processing started", jobId });
+  // ===== QUEUE MANAGEMENT =====
+  // Publish all content items in a campaign
+  app.post("/api/campaigns/:id/publish", async (req, res) => {
+    try {
+      const campaignId = req.params.id;
+      const campaign = await storage.getCampaign(campaignId);
+      
+      if (!campaign) {
+        return res.status(404).json({ message: "Campaign not found" });
+      }
+
+      // Get all content items for this campaign
+      const contentItems = await storage.getContentItemsByCampaign(campaignId);
+      
+      if (contentItems.length === 0) {
+        return res.status(400).json({ message: "No content items in campaign" });
+      }
+
+      // Get all active engines
+      const engines = await storage.getAllEngines();
+      const activeEngines = engines.filter(e => e.isActive);
+      
+      if (activeEngines.length === 0) {
+        return res.status(400).json({ message: "No active engines available" });
+      }
+
+      // Create jobs for each content item (auto-enqueued by storage layer)
+      const jobIds: string[] = [];
+      
+      for (const item of contentItems) {
+        // Round-robin assign engines
+        const engineIndex = jobIds.length % activeEngines.length;
+        const engine = activeEngines[engineIndex];
+        
+        // Create job in database (automatically enqueues via storage layer)
+        const job = await storage.createPublishJob({
+          contentItemId: item.id,
+          engineId: engine.id,
+          status: "queued",
+        });
+        
+        jobIds.push(job.id);
+      }
+      
+      res.json({ 
+        message: `Created and enqueued ${jobIds.length} jobs for campaign`,
+        campaignId,
+        jobIds,
+        jobCount: jobIds.length,
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Get queue statistics
+  app.get("/api/queue/stats", async (req, res) => {
+    try {
+      const stats = await getQueueStats();
+      res.json(stats);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Pause queue
+  app.post("/api/queue/pause", async (req, res) => {
+    try {
+      const queueEnabled = await isQueueEnabled();
+      if (!queueEnabled) {
+        return res.status(503).json({ message: "Queue system is disabled (Redis not available)" });
+      }
+      await pauseQueue();
+      res.json({ message: "Queue paused successfully" });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Resume queue
+  app.post("/api/queue/resume", async (req, res) => {
+    try {
+      const queueEnabled = await isQueueEnabled();
+      if (!queueEnabled) {
+        return res.status(503).json({ message: "Queue system is disabled (Redis not available)" });
+      }
+      await resumeQueue();
+      res.json({ message: "Queue resumed successfully" });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

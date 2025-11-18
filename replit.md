@@ -8,6 +8,44 @@ The application serves as a centralized command center where administrators can 
 
 ## Recent Changes
 
+**November 18, 2025 - Queue System Implementation Completed**
+
+Phase 2 queue system successfully implemented:
+- ✅ Redis-based queue system using BullMQ for horizontal scaling
+- ✅ Worker process with 5 concurrent job processing
+- ✅ Auto-enqueue on job creation for seamless workflow
+- ✅ Rate limiting per engine (hourly and daily limits)
+- ✅ Queue management API (enqueue, pause, resume, stats)
+- ✅ Campaign bulk publishing endpoint
+- ✅ Graceful shutdown handling for workers
+- ✅ Comprehensive logging for queue operations
+- ✅ Job retry with exponential backoff
+- ✅ Queue event monitoring (completed, failed, progress)
+
+**Queue System Features:**
+- Automatic job enqueueing when publish jobs are created
+- Rate limiter prevents exceeding engine hourly/daily limits
+- Jobs delayed automatically when rate limits reached
+- Worker started on server startup with graceful shutdown
+- Queue statistics endpoint for monitoring
+- Bulk campaign publishing with round-robin engine assignment
+- Legacy endpoint maintained for backward compatibility
+
+**Queue Configuration:**
+- Default concurrency: 5 concurrent jobs
+- Job retry attempts: 3 with exponential backoff
+- Rate limit checking every 10 seconds
+- Completed jobs retained for 24 hours
+- Failed jobs retained for 7 days
+- Job limiter: max 10 jobs per second
+
+**API Endpoints Added:**
+- POST /api/campaigns/:id/publish - Bulk enqueue all campaign content
+- POST /api/publish-jobs/:id/enqueue - Enqueue single job with options
+- GET /api/queue/stats - Queue metrics (waiting, active, completed, failed)
+- POST /api/queue/pause - Pause queue processing
+- POST /api/queue/resume - Resume queue processing
+
 **November 18, 2025 - Phase 1 MVP Completed**
 
 Phase 1 deliverables successfully implemented and tested:
@@ -22,20 +60,13 @@ Phase 1 deliverables successfully implemented and tested:
 - ✅ Internal API endpoint for 4-Minute SEO integration
 - ✅ End-to-end tests passing for complete admin workflow
 
-**Critical Fixes Applied:**
-- Fixed Zod schema validation to enforce required relational IDs (campaignId for content items, contentItemId for publish jobs)
-- Added proper validation to all PATCH endpoints using partial schemas
-- Replaced emoji icons with professional Lucide React icons (Server, FileText, Globe, Github, ClipboardList)
-- Fixed domain-engine assignment to properly handle null values
-- Verified campaign stats update correctly when content items and publish jobs are created/updated
-
-**Phase 2 Scope (Deferred):**
-- Redis-based job queue system with Bull or BullMQ
-- Worker processes for actual content publishing to engines
+**Phase 3 Scope (Future):**
 - RSS feed generation for published content
 - Automated indexing ping system (Google, Bing)
-- Advanced rate limiting and health monitoring automation
+- Advanced health monitoring automation
 - Webhook system for job status notifications
+- Redis persistence for production environments
+- Queue dashboard UI for real-time monitoring
 
 ## User Preferences
 
@@ -82,10 +113,25 @@ Preferred communication style: Simple, everyday language.
 - Drizzle ORM for database operations
 - Neon serverless PostgreSQL via WebSocket connections
 - Zod for runtime schema validation
+- BullMQ for job queue management with Redis
+- ioredis for Redis connections
+
+**Queue System (server/queue/):**
+- **config.ts** - Redis connection and queue configuration with rate limiter
+- **publish-queue.ts** - BullMQ queue instance with event monitoring
+- **worker.ts** - Worker process with concurrent job processing (5 workers)
+- Auto-enqueue on job creation for seamless workflow
+- Rate limiting prevents exceeding engine hourly/daily limits
+- Jobs delayed automatically when rate limits reached
+- Graceful shutdown handling for workers
+- Job retry with exponential backoff (3 attempts)
+- Comprehensive logging for all queue operations
 
 **API Design:**
 - RESTful endpoints under `/api` prefix
 - CRUD operations for engines, domains, campaigns, content items, and publish jobs
+- Queue management endpoints for enqueue, pause, resume, and stats
+- Bulk campaign publishing with round-robin engine assignment
 - Centralized error handling with descriptive error messages
 - Request/response logging middleware for debugging
 - JSON body parsing with raw body preservation for webhooks
