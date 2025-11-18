@@ -8,28 +8,43 @@ The application serves as a centralized command center where administrators can 
 
 ## Recent Changes
 
-**November 18, 2025 - Queue System Implementation Completed**
+**November 18, 2025 - Production-Ready Redis Queue System Completed (Task 2)**
 
-Phase 2 queue system successfully implemented:
-- ✅ Redis-based queue system using BullMQ for horizontal scaling
+Implemented enterprise-grade Redis-based queue system with extensive production-readiness fixes:
+
+**Core Queue Features:**
+- ✅ BullMQ queue with Redis backend for horizontal scaling
 - ✅ Worker process with 5 concurrent job processing
-- ✅ Auto-enqueue on job creation for seamless workflow
+- ✅ Auto-enqueue on job creation (single source of truth in storage layer)
 - ✅ Rate limiting per engine (hourly and daily limits)
 - ✅ Queue management API (enqueue, pause, resume, stats)
 - ✅ Campaign bulk publishing endpoint
 - ✅ Graceful shutdown handling for workers
 - ✅ Comprehensive logging for queue operations
-- ✅ Job retry with exponential backoff
+- ✅ Job retry with exponential backoff (3 attempts)
 - ✅ Queue event monitoring (completed, failed, progress)
 
-**Queue System Features:**
-- Automatic job enqueueing when publish jobs are created
-- Rate limiter prevents exceeding engine hourly/daily limits
-- Jobs delayed automatically when rate limits reached
-- Worker started on server startup with graceful shutdown
-- Queue statistics endpoint for monitoring
-- Bulk campaign publishing with round-robin engine assignment
-- Legacy endpoint maintained for backward compatibility
+**Production-Readiness Enhancements (13 Critical Fixes):**
+1. Singleton connection pool - shared Redis connections prevent connection spam
+2. Intelligent queue status caching with TTL and backoff
+3. Transaction/enqueue separation - enqueue happens outside DB transaction
+4. Error spam elimination - error tracking with configurable log intervals
+5. Cache invalidation on Redis errors
+6. Proper queue shutdown - resources cleaned and reset to null
+7. Runtime regression fix - .disconnect() calls stop BullMQ retries
+8. Resource leak prevention - instances reset to null after closing
+9. Health gating - worker status checks before enqueue
+10. Duplicate enqueue prevention - single source of truth in storage
+11. Manual processing endpoint - direct execution without queue
+12. Connection recovery - cached connections reset to null after disconnect enabling automatic recovery
+13. Horizontal scaling support - removed local worker dependency from enqueue logic
+
+**Horizontal Scaling Architecture:**
+- Supports separate API servers (producers) and worker processes (consumers)
+- Jobs can be enqueued from API servers without local worker
+- Multiple worker processes can consume from shared Redis queue
+- Graceful degradation when Redis unavailable - falls back to manual processing
+- Automatic recovery after transient Redis outages
 
 **Queue Configuration:**
 - Default concurrency: 5 concurrent jobs
@@ -39,9 +54,9 @@ Phase 2 queue system successfully implemented:
 - Failed jobs retained for 7 days
 - Job limiter: max 10 jobs per second
 
-**API Endpoints Added:**
-- POST /api/campaigns/:id/publish - Bulk enqueue all campaign content
-- POST /api/publish-jobs/:id/enqueue - Enqueue single job with options
+**API Endpoints:**
+- POST /api/campaigns/:id/publish - Bulk publish all campaign content
+- POST /api/publish-jobs/:id/process - Manual processing (bypasses queue)
 - GET /api/queue/stats - Queue metrics (waiting, active, completed, failed)
 - POST /api/queue/pause - Pause queue processing
 - POST /api/queue/resume - Resume queue processing
