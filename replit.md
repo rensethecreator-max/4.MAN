@@ -8,6 +8,54 @@ The application serves as a centralized command center where administrators can 
 
 ## Recent Changes
 
+**November 18, 2025 - RSS/Sitemap/JSON Feed Generation Completed (Task 3)**
+
+Implemented comprehensive feed generation system with sentinel-origin URL normalization:
+
+**Feed Generation System:**
+- ✅ 9 production-ready feed endpoints (Campaign/Domain/Global × RSS/Sitemap/JSON)
+- ✅ RSS 2.0 feeds with spec-compliant formatting and metadata
+- ✅ Sitemap XML with proper timestamps and canonical URLs
+- ✅ JSON Feed 1.1 with full spec compliance
+- ✅ Dynamic query-based feed generation with defensive validation
+- ✅ Proper Content-Type headers for each feed format
+- ✅ Graceful handling of empty states
+
+**Sentinel-Origin URL Normalization:**
+- ✅ Deterministic parsing strategy using placeholder origin detection
+- ✅ Explicit relative path detection (~/,./,../,/,?,#)
+- ✅ Bare hostname support (example.com/post → https://example.com/post)
+- ✅ Protocol enforcement (http/https only)
+- ✅ Automatic https:// upgrade for bare hostnames
+- ✅ Base URL resolution for truly relative paths
+- ✅ Works with ANY TLD (no allowlists needed)
+- ✅ No heuristics or regex patterns
+- ✅ Future-proof and maintainable
+
+**Feed API Endpoints:**
+- GET /api/feeds/campaigns/:id/rss.xml - RSS 2.0 feed per campaign
+- GET /api/feeds/campaigns/:id/sitemap.xml - Sitemap XML per campaign
+- GET /api/feeds/campaigns/:id/feed.json - JSON Feed per campaign
+- GET /api/feeds/domains/:id/rss.xml - RSS 2.0 feed per domain
+- GET /api/feeds/domains/:id/sitemap.xml - Sitemap XML per domain
+- GET /api/feeds/domains/:id/feed.json - JSON Feed per domain
+- GET /api/feeds/rss.xml - Global RSS 2.0 feed (all campaigns)
+- GET /api/feeds/sitemap.xml - Global sitemap (all published URLs)
+- GET /api/feeds/feed.json - Global JSON feed (all content)
+
+**URL Normalization Algorithm:**
+1. Detect explicitly relative paths → resolve against domain base
+2. Try absolute URL parsing → validate http/https protocol
+3. Parse with sentinel origin → detect bare hostnames vs relative
+4. If origin differs from sentinel → bare hostname → force https://
+5. If origin matches sentinel → truly relative → resolve against domain base
+
+**Data Integrity:**
+- URL normalization at source (job processor validates before storage)
+- Database contains only valid absolute URLs
+- 4-layer validation: processor → storage → routes → generators
+- Feeds always contain canonical, spec-compliant URLs
+
 **November 18, 2025 - Production-Ready Redis Queue System Completed (Task 2)**
 
 Implemented enterprise-grade Redis-based queue system with extensive production-readiness fixes:
