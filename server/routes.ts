@@ -1,6 +1,7 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { processPublishJob } from "./job-processor";
 import { 
   insertEngineSchema, 
   insertDomainSchema, 
@@ -229,6 +230,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(job);
     } catch (error: any) {
       res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/publish-jobs/:id/process", async (req, res) => {
+    try {
+      const jobId = req.params.id;
+      const job = await storage.getPublishJob(jobId);
+      
+      if (!job) {
+        return res.status(404).json({ message: "Job not found" });
+      }
+
+      // Start processing in the background
+      processPublishJob(jobId).catch((error) => {
+        console.error(`[Routes] Error processing job ${jobId}:`, error);
+      });
+
+      res.json({ message: "Job processing started", jobId });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
     }
   });
 

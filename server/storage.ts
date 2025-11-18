@@ -57,6 +57,10 @@ export interface IStorage {
 
   // Stats
   getDashboardStats(): Promise<DashboardStats>;
+
+  // Health & Automation
+  checkEngineHealth(engineId: string): Promise<void>;
+  updateCampaignStatus(campaignId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -288,6 +292,74 @@ export class DatabaseStorage implements IStorage {
       errorRate,
       activeCampaigns,
     };
+  }
+
+  // Health & Automation
+  async checkEngineHealth(engineId: string): Promise<void> {
+    const engine = await this.getEngine(engineId);
+    
+    if (!engine) {
+      console.error(`[HealthCheck] Engine ${engineId} not found`);
+      return;
+    }
+
+    // Calculate error rate for this engine
+    const totalAttempts = engine.postsToday + engine.errorCount;
+    const errorRate = totalAttempts > 0 ? (engine.errorCount / totalAttempts) * 100 : 0;
+
+    console.log(`[HealthCheck] Engine ${engine.name} (${engine.id}): ${engine.errorCount} errors, ${engine.postsToday} posts, ${errorRate.toFixed(2)}% error rate`);
+
+    // Auto-pause if error count > 10 AND error rate > 20%
+    if (engine.errorCount > 10 && errorRate > 20) {
+      console.warn(`[HealthCheck] Auto-pausing engine ${engine.name} (${engine.id}) - High error rate: ${errorRate.toFixed(2)}%`);
+      
+      await this.updateEngine(engineId, {
+        isActive: false,
+      });
+    }
+  }
+
+  async updateCampaignStatus(campaignId: string): Promise<void> {
+    const campaign = await this.getCampaign(campaignId);
+    
+    if (!campaign) {
+      console.error(`[CampaignStatus] Campaign ${campaignId} not found`);
+      return;
+    }
+
+    const currentStatus = campaign.status;
+    let newStatus = currentStatus;
+    const updates: Partial<Campaign> = {};
+
+    // Change to "running" when first job starts processing (and status is pending)
+    if (currentStatus === "pending") {
+      newStatus = "running";
+      updates.status = "running";
+      updates.startedAt = new Date();
+      console.log(`[CampaignStatus] Campaign ${campaign.name} (${campaignId}): pending → running`);
+    }
+
+    // Change to "completed" when all items are completed
+    if (campaign.completedItems === campaign.totalItems && campaign.totalItems > 0) {
+      newStatus = "completed";
+      updates.status = "completed";
+      updates.completedAt = new Date();
+      console.log(`[CampaignStatus] Campaign ${campaign.name} (${campaignId}): ${currentStatus} → completed (${campaign.completedItems}/${campaign.totalItems})`);
+    }
+
+    // Change to "failed" if more than 50% failed
+    const failureRate = campaign.totalItems > 0 ? campaign.failedItems / campaign.totalItems : 0;
+    if (failureRate > 0.5 && campaign.totalItems > 0) {
+      newStatus = "failed";
+      updates.status = "failed";
+      updates.completedAt = new Date();
+      console.log(`[CampaignStatus] Campaign ${campaign.name} (${campaignId}): ${currentStatus} → failed (${campaign.failedItems}/${campaign.totalItems} failed)`);
+    }
+
+    // Only update if status changed
+    if (Object.keys(updates).length > 0) {
+      await this.updateCampaign(campaignId, updates);
+    }
   }
 }
 
