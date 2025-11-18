@@ -15,6 +15,102 @@ async function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+/**
+ * Normalizes and validates a published URL to ensure it's always a valid absolute URL.
+ * Uses sentinel-origin parsing strategy to deterministically classify URLs.
+ * Returns null if normalization/validation fails - relative or malformed URLs are never returned.
+ */
+function normalizePublishedUrl(url: string | null | undefined, domainRecord?: any): string | null {
+  if (!url || !url.trim()) {
+    return null;
+  }
+
+  const trimmedUrl = url.trim();
+  const SENTINEL_ORIGIN = 'https://placeholder.local';
+
+  // Step 0: Detect explicitly relative paths (tilde, dot-segment)
+  // These should skip sentinel detection and go straight to base resolution
+  const isExplicitlyRelative = trimmedUrl.startsWith('~/') || 
+                                trimmedUrl.startsWith('./') || 
+                                trimmedUrl.startsWith('../') ||
+                                trimmedUrl.startsWith('/') ||
+                                trimmedUrl.startsWith('?') ||
+                                trimmedUrl.startsWith('#');
+
+  if (!isExplicitlyRelative) {
+    // Step 1: Try parsing as absolute URL
+    try {
+      const parsed = new URL(trimmedUrl);
+      // Valid absolute URL - ensure it's http or https
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.href;
+      }
+      // Other protocols (ftp:, file:, etc.) not supported
+      console.warn(`[JobProcessor] Unsupported protocol in URL: ${trimmedUrl}`);
+      return null;
+    } catch (e) {
+      // Not a valid absolute URL - continue to sentinel parsing
+    }
+
+    // Step 2: Parse with sentinel origin to detect bare hostnames vs relative paths
+    let sentinelParsed: URL;
+    try {
+      sentinelParsed = new URL(trimmedUrl, SENTINEL_ORIGIN);
+    } catch (e) {
+      // Failed to parse even with sentinel - invalid URL
+      console.warn(`[JobProcessor] Invalid URL format: ${trimmedUrl}`);
+      return null;
+    }
+
+    // Step 3: Check if origin differs from sentinel
+    if (sentinelParsed.origin !== SENTINEL_ORIGIN) {
+      // URL contained its own host (e.g., "example.com/post" or "//cdn.site/file")
+      // Force https:// and return
+      try {
+        const withHttps = new URL(sentinelParsed.href);
+        withHttps.protocol = 'https:';
+        return withHttps.href;
+      } catch (e) {
+        console.warn(`[JobProcessor] Cannot normalize bare hostname: ${trimmedUrl}`);
+        return null;
+      }
+    }
+  }
+
+  // Step 4: Origin matches sentinel - truly relative URL
+  // Need domain base to resolve
+  if (!domainRecord || !domainRecord.domain || !domainRecord.domain.trim()) {
+    console.warn(`[JobProcessor] Cannot normalize relative URL without domain: ${trimmedUrl}`);
+    return null;
+  }
+
+  // Prepare domain base
+  const domainStr = domainRecord.domain.trim();
+  let domainBase = domainStr;
+  
+  // Ensure domain has protocol
+  if (!domainStr.startsWith('http://') && !domainStr.startsWith('https://')) {
+    domainBase = `https://${domainStr}`;
+  }
+
+  // Validate domain base
+  try {
+    new URL(domainBase);
+  } catch (e) {
+    console.warn(`[JobProcessor] Invalid domain in record: ${domainStr}`);
+    return null;
+  }
+
+  // Resolve relative URL against domain base
+  try {
+    const resolved = new URL(trimmedUrl, domainBase);
+    return resolved.href;
+  } catch (e) {
+    console.warn(`[JobProcessor] Cannot resolve URL: ${trimmedUrl} with base: ${domainBase}`);
+    return null;
+  }
+}
+
 export async function processPublishJob(jobId: string): Promise<void> {
   console.log(`[JobProcessor] Starting job ${jobId}`);
 
@@ -108,26 +204,36 @@ export async function processPublishJob(jobId: string): Promise<void> {
       const result = await publishContent(contentItem, engine, domainRecord);
 
       if (result.success && result.url) {
-        // Success!
-        console.log(`[JobProcessor] Job ${jobId} succeeded: ${result.url}`);
+        // Normalize the published URL to ensure it's absolute
+        const normalizedUrl = normalizePublishedUrl(result.url, domainRecord);
         
-        await storage.updatePublishJob(jobId, {
-          status: "success",
-          publishedUrl: result.url,
-          completedAt: new Date(),
-          retryCount,
-        });
+        // Check if normalization succeeded
+        if (!normalizedUrl) {
+          // Normalization failed - treat as publisher error
+          lastError = `Publisher returned non-absolute URL that could not be normalized: ${result.url}`;
+          console.error(`[JobProcessor] ${lastError}`);
+        } else {
+          // Success with valid absolute URL!
+          console.log(`[JobProcessor] Job ${jobId} succeeded: ${result.url}${normalizedUrl !== result.url ? ` (normalized to ${normalizedUrl})` : ''}`);
+          
+          await storage.updatePublishJob(jobId, {
+            status: "success",
+            publishedUrl: normalizedUrl,
+            completedAt: new Date(),
+            retryCount,
+          });
 
-        // Increment engine posts
-        await storage.incrementEnginePosts(engine.id);
+          // Increment engine posts
+          await storage.incrementEnginePosts(engine.id);
 
-        // Check engine health
-        await storage.checkEngineHealth(engine.id);
+          // Check engine health
+          await storage.checkEngineHealth(engine.id);
 
-        // Update campaign status
-        await storage.updateCampaignStatus(contentItem.campaignId);
+          // Update campaign status
+          await storage.updateCampaignStatus(contentItem.campaignId);
 
-        return;
+          return;
+        }
       } else {
         // Publisher returned failure
         lastError = result.error || "Unknown publisher error";
