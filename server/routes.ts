@@ -17,6 +17,7 @@ import {
   resumeQueue 
 } from "./queue/publish-queue";
 import { isQueueEnabled } from "./queue/config";
+import { generateRSSFeed, generateSitemap, generateJSONFeed } from "./feeds/generators";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // ===== ENGINES =====
@@ -314,6 +315,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "No active engines available" });
       }
 
+      // Get all domains
+      const allDomains = await storage.getAllDomains();
+
       // Create jobs for each content item (auto-enqueued by storage layer)
       const jobIds: string[] = [];
       
@@ -322,10 +326,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const engineIndex = jobIds.length % activeEngines.length;
         const engine = activeEngines[engineIndex];
         
+        // Get the first active domain for this engine
+        const engineDomains = allDomains.filter(d => d.engineId === engine.id && d.isActive);
+        const domainId = engineDomains.length > 0 ? engineDomains[0].id : undefined;
+        
         // Create job in database (automatically enqueues via storage layer)
         const job = await storage.createPublishJob({
           contentItemId: item.id,
           engineId: engine.id,
+          domainId,
           status: "queued",
         });
         
@@ -386,6 +395,236 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const stats = await storage.getDashboardStats();
       res.json(stats);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== FEEDS =====
+  // Campaign RSS Feed
+  app.get("/api/feeds/campaigns/:campaignId/rss.xml", async (req, res) => {
+    try {
+      const campaignId = req.params.campaignId;
+      const campaign = await storage.getCampaign(campaignId);
+      
+      if (!campaign) {
+        return res.status(404).json({ message: "Campaign not found" });
+      }
+
+      const items = await storage.getPublishedContentByCampaign(campaignId);
+
+      const rssXml = generateRSSFeed(items, {
+        title: `${campaign.name} - 4.MAN`,
+        description: `Published content from campaign: ${campaign.name}`,
+        link: campaign.targetUrl || `${req.protocol}://${req.get("host")}`,
+        feed_url: `${req.protocol}://${req.get("host")}/api/feeds/campaigns/${campaignId}/rss.xml`,
+      });
+
+      res.setHeader("Content-Type", "application/rss+xml; charset=utf-8");
+      res.send(rssXml);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Campaign Sitemap
+  app.get("/api/feeds/campaigns/:campaignId/sitemap.xml", async (req, res) => {
+    try {
+      const campaignId = req.params.campaignId;
+      const campaign = await storage.getCampaign(campaignId);
+      
+      if (!campaign) {
+        return res.status(404).json({ message: "Campaign not found" });
+      }
+
+      const items = await storage.getPublishedContentByCampaign(campaignId);
+      
+      const urls = items
+        .filter(item => item.publishedUrl && item.completedAt)
+        .map(item => ({
+          url: item.publishedUrl,
+          lastModified: item.completedAt,
+        }));
+
+      const sitemapXml = generateSitemap(urls);
+
+      res.setHeader("Content-Type", "application/xml; charset=utf-8");
+      res.send(sitemapXml);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Campaign JSON Feed
+  app.get("/api/feeds/campaigns/:campaignId/feed.json", async (req, res) => {
+    try {
+      const campaignId = req.params.campaignId;
+      const campaign = await storage.getCampaign(campaignId);
+      
+      if (!campaign) {
+        return res.status(404).json({ message: "Campaign not found" });
+      }
+
+      const items = await storage.getPublishedContentByCampaign(campaignId);
+
+      const feedJson = generateJSONFeed(items, {
+        title: `${campaign.name} - 4.MAN`,
+        description: `Published content from campaign: ${campaign.name}`,
+        home_page_url: campaign.targetUrl || `${req.protocol}://${req.get("host")}`,
+        feed_url: `${req.protocol}://${req.get("host")}/api/feeds/campaigns/${campaignId}/feed.json`,
+      });
+
+      res.setHeader("Content-Type", "application/feed+json; charset=utf-8");
+      res.send(feedJson);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Domain RSS Feed
+  app.get("/api/feeds/domains/:domainId/rss.xml", async (req, res) => {
+    try {
+      const domainId = req.params.domainId;
+      const domain = await storage.getDomain(domainId);
+      
+      if (!domain) {
+        return res.status(404).json({ message: "Domain not found" });
+      }
+
+      const items = await storage.getPublishedContentByDomain(domainId);
+
+      // Ensure valid link - use domain if valid, otherwise fallback to request host
+      const domainLink = domain.domain && domain.domain.trim() 
+        ? `https://${domain.domain}` 
+        : `${req.protocol}://${req.get("host")}`;
+
+      const rssXml = generateRSSFeed(items, {
+        title: `${domain.domain || 'Domain'} - 4.MAN`,
+        description: `Published content for ${domain.domain || 'this domain'}`,
+        link: domainLink,
+        feed_url: `${req.protocol}://${req.get("host")}/api/feeds/domains/${domainId}/rss.xml`,
+      });
+
+      res.setHeader("Content-Type", "application/rss+xml; charset=utf-8");
+      res.send(rssXml);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Domain Sitemap
+  app.get("/api/feeds/domains/:domainId/sitemap.xml", async (req, res) => {
+    try {
+      const domainId = req.params.domainId;
+      const domain = await storage.getDomain(domainId);
+      
+      if (!domain) {
+        return res.status(404).json({ message: "Domain not found" });
+      }
+
+      const items = await storage.getPublishedContentByDomain(domainId);
+      
+      const urls = items
+        .filter(item => item.publishedUrl && item.completedAt)
+        .map(item => ({
+          url: item.publishedUrl,
+          lastModified: item.completedAt,
+        }));
+
+      const sitemapXml = generateSitemap(urls);
+
+      res.setHeader("Content-Type", "application/xml; charset=utf-8");
+      res.send(sitemapXml);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Domain JSON Feed
+  app.get("/api/feeds/domains/:domainId/feed.json", async (req, res) => {
+    try {
+      const domainId = req.params.domainId;
+      const domain = await storage.getDomain(domainId);
+      
+      if (!domain) {
+        return res.status(404).json({ message: "Domain not found" });
+      }
+
+      const items = await storage.getPublishedContentByDomain(domainId);
+
+      // Use domain origin for both home_page_url AND feed_url
+      const domainOrigin = domain.domain && domain.domain.trim()
+        ? `https://${domain.domain}`
+        : `${req.protocol}://${req.get("host")}`;
+
+      const feedJson = generateJSONFeed(items, {
+        title: `${domain.domain || 'Domain'} - 4.MAN`,
+        description: `Published content for domain: ${domain.domain || 'this domain'}`,
+        home_page_url: domainOrigin,
+        feed_url: `${domainOrigin}/feed.json`,
+      });
+
+      res.setHeader("Content-Type", "application/feed+json; charset=utf-8");
+      res.send(feedJson);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Global RSS Feed
+  app.get("/api/feeds/rss.xml", async (req, res) => {
+    try {
+      const items = await storage.getAllPublishedContent();
+
+      const rssXml = generateRSSFeed(items, {
+        title: "4.MAN - All Published Content",
+        description: "All published content across all campaigns",
+        link: `${req.protocol}://${req.get("host")}`,
+        feed_url: `${req.protocol}://${req.get("host")}/api/feeds/rss.xml`,
+      });
+
+      res.setHeader("Content-Type", "application/rss+xml; charset=utf-8");
+      res.send(rssXml);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Global Sitemap
+  app.get("/api/feeds/sitemap.xml", async (req, res) => {
+    try {
+      const items = await storage.getAllPublishedContent();
+      
+      const urls = items
+        .filter(item => item.publishedUrl && item.completedAt)
+        .map(item => ({
+          url: item.publishedUrl,
+          lastModified: item.completedAt,
+        }));
+
+      const sitemapXml = generateSitemap(urls);
+
+      res.setHeader("Content-Type", "application/xml; charset=utf-8");
+      res.send(sitemapXml);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Global JSON Feed
+  app.get("/api/feeds/feed.json", async (req, res) => {
+    try {
+      const items = await storage.getAllPublishedContent();
+
+      const feedJson = generateJSONFeed(items, {
+        title: "4.MAN - All Published Content",
+        description: "All published content across all campaigns and domains",
+        home_page_url: `${req.protocol}://${req.get("host")}`,
+        feed_url: `${req.protocol}://${req.get("host")}/api/feeds/feed.json`,
+      });
+
+      res.setHeader("Content-Type", "application/feed+json; charset=utf-8");
+      res.send(feedJson);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

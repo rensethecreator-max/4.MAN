@@ -15,9 +15,10 @@ import {
   type PublishJob,
   type InsertPublishJob,
   type DashboardStats,
+  type PublishedContent,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and, sql } from "drizzle-orm";
+import { eq, desc, and, sql, isNotNull } from "drizzle-orm";
 import { enqueueJob } from "./queue/publish-queue";
 import { isQueueEnabled } from "./queue/config";
 
@@ -63,6 +64,11 @@ export interface IStorage {
   // Health & Automation
   checkEngineHealth(engineId: string): Promise<void>;
   updateCampaignStatus(campaignId: string): Promise<void>;
+
+  // Feeds
+  getPublishedContentByCampaign(campaignId: string): Promise<PublishedContent[]>;
+  getPublishedContentByDomain(domainId: string): Promise<PublishedContent[]>;
+  getAllPublishedContent(): Promise<PublishedContent[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -374,6 +380,111 @@ export class DatabaseStorage implements IStorage {
     if (Object.keys(updates).length > 0) {
       await this.updateCampaign(campaignId, updates);
     }
+  }
+
+  // Feeds
+  async getPublishedContentByCampaign(campaignId: string): Promise<PublishedContent[]> {
+    const results = await db
+      .select({
+        title: contentItems.title,
+        htmlBody: contentItems.htmlBody,
+        publishedUrl: publishJobs.publishedUrl,
+        completedAt: publishJobs.completedAt,
+        campaignId: campaigns.id,
+        campaignName: campaigns.name,
+        targetUrl: campaigns.targetUrl,
+      })
+      .from(publishJobs)
+      .innerJoin(contentItems, eq(publishJobs.contentItemId, contentItems.id))
+      .innerJoin(campaigns, eq(contentItems.campaignId, campaigns.id))
+      .where(
+        and(
+          eq(campaigns.id, campaignId),
+          eq(publishJobs.status, "success"),
+          isNotNull(publishJobs.publishedUrl),
+          isNotNull(publishJobs.completedAt)
+        )
+      )
+      .orderBy(desc(publishJobs.completedAt));
+
+    return results.map(r => ({
+      title: r.title,
+      htmlBody: r.htmlBody,
+      publishedUrl: r.publishedUrl as string,
+      completedAt: r.completedAt as Date,
+      campaignId: r.campaignId,
+      campaignName: r.campaignName,
+      targetUrl: r.targetUrl,
+    }));
+  }
+
+  async getPublishedContentByDomain(domainId: string): Promise<PublishedContent[]> {
+    const results = await db
+      .select({
+        title: contentItems.title,
+        htmlBody: contentItems.htmlBody,
+        publishedUrl: publishJobs.publishedUrl,
+        completedAt: publishJobs.completedAt,
+        campaignId: campaigns.id,
+        campaignName: campaigns.name,
+        targetUrl: campaigns.targetUrl,
+      })
+      .from(publishJobs)
+      .innerJoin(contentItems, eq(publishJobs.contentItemId, contentItems.id))
+      .innerJoin(campaigns, eq(contentItems.campaignId, campaigns.id))
+      .where(
+        and(
+          eq(publishJobs.domainId, domainId),
+          eq(publishJobs.status, "success"),
+          isNotNull(publishJobs.publishedUrl),
+          isNotNull(publishJobs.completedAt)
+        )
+      )
+      .orderBy(desc(publishJobs.completedAt));
+
+    return results.map(r => ({
+      title: r.title,
+      htmlBody: r.htmlBody,
+      publishedUrl: r.publishedUrl as string,
+      completedAt: r.completedAt as Date,
+      campaignId: r.campaignId,
+      campaignName: r.campaignName,
+      targetUrl: r.targetUrl,
+    }));
+  }
+
+  async getAllPublishedContent(): Promise<PublishedContent[]> {
+    const results = await db
+      .select({
+        title: contentItems.title,
+        htmlBody: contentItems.htmlBody,
+        publishedUrl: publishJobs.publishedUrl,
+        completedAt: publishJobs.completedAt,
+        campaignId: campaigns.id,
+        campaignName: campaigns.name,
+        targetUrl: campaigns.targetUrl,
+      })
+      .from(publishJobs)
+      .innerJoin(contentItems, eq(publishJobs.contentItemId, contentItems.id))
+      .innerJoin(campaigns, eq(contentItems.campaignId, campaigns.id))
+      .where(
+        and(
+          eq(publishJobs.status, "success"),
+          isNotNull(publishJobs.publishedUrl),
+          isNotNull(publishJobs.completedAt)
+        )
+      )
+      .orderBy(desc(publishJobs.completedAt));
+
+    return results.map(r => ({
+      title: r.title,
+      htmlBody: r.htmlBody,
+      publishedUrl: r.publishedUrl as string,
+      completedAt: r.completedAt as Date,
+      campaignId: r.campaignId,
+      campaignName: r.campaignName,
+      targetUrl: r.targetUrl,
+    }));
   }
 }
 

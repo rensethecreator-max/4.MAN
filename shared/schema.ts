@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, isNotNull } from "drizzle-orm";
 import { pgTable, text, varchar, integer, boolean, timestamp, jsonb } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
@@ -97,6 +97,7 @@ export const publishJobs = pgTable("publish_jobs", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   contentItemId: varchar("content_item_id").references(() => contentItems.id, { onDelete: "cascade" }).notNull(),
   engineId: varchar("engine_id").references(() => engines.id, { onDelete: "set null" }),
+  domainId: varchar("domain_id").references(() => domains.id),
   status: text("status").notNull().default("queued"),
   publishedUrl: text("published_url"),
   errorMessage: text("error_message"),
@@ -186,4 +187,15 @@ export type DashboardStats = {
   activeEngines: number;
   errorRate: number;
   activeCampaigns: number;
+};
+
+// Published Content Type for Feeds
+export type PublishedContent = {
+  title: string;
+  htmlBody: string;
+  publishedUrl: string;
+  completedAt: Date;
+  campaignId: string;
+  campaignName: string;
+  targetUrl: string | null;
 };
