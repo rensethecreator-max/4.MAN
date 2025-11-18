@@ -1,5 +1,5 @@
 import { sql, isNotNull } from "drizzle-orm";
-import { pgTable, text, varchar, integer, boolean, timestamp, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, boolean, timestamp, jsonb, index } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -15,6 +15,10 @@ export type CampaignStatus = typeof CAMPAIGN_STATUSES[number];
 // Publish Job Status
 export const JOB_STATUSES = ["queued", "processing", "success", "failed"] as const;
 export type JobStatus = typeof JOB_STATUSES[number];
+
+// Indexing Submission Status
+export const INDEXING_STATUSES = ["pending", "success", "failed"] as const;
+export type IndexingStatus = typeof INDEXING_STATUSES[number];
 
 // Engines Table
 export const engines = pgTable("engines", {
@@ -107,7 +111,23 @@ export const publishJobs = pgTable("publish_jobs", {
   completedAt: timestamp("completed_at"),
 });
 
-export const publishJobsRelations = relations(publishJobs, ({ one }) => ({
+// Indexing Submissions Table (must be before publishJobsRelations to avoid ReferenceError)
+export const indexingSubmissions = pgTable("indexing_submissions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  publishJobId: varchar("publish_job_id").references(() => publishJobs.id, { onDelete: "cascade" }).notNull(),
+  url: text("url").notNull(),
+  service: text("service").notNull(),
+  status: text("status").notNull().default("pending"),
+  responseData: jsonb("response_data"),
+  errorMessage: text("error_message"),
+  submittedAt: timestamp("submitted_at").defaultNow().notNull(),
+}, (table) => ({
+  publishJobIdIdx: index("idx_indexing_submissions_publish_job_id").on(table.publishJobId),
+  urlIdx: index("idx_indexing_submissions_url").on(table.url),
+  submittedAtIdx: index("idx_indexing_submissions_submitted_at").on(table.submittedAt),
+}));
+
+export const publishJobsRelations = relations(publishJobs, ({ one, many }) => ({
   contentItem: one(contentItems, {
     fields: [publishJobs.contentItemId],
     references: [contentItems.id],
@@ -115,6 +135,14 @@ export const publishJobsRelations = relations(publishJobs, ({ one }) => ({
   engine: one(engines, {
     fields: [publishJobs.engineId],
     references: [engines.id],
+  }),
+  indexingSubmissions: many(indexingSubmissions),
+}));
+
+export const indexingSubmissionsRelations = relations(indexingSubmissions, ({ one }) => ({
+  publishJob: one(publishJobs, {
+    fields: [indexingSubmissions.publishJobId],
+    references: [publishJobs.id],
   }),
 }));
 
@@ -165,6 +193,17 @@ export const insertPublishJobSchema = createInsertSchema(publishJobs).omit({
   status: z.enum(JOB_STATUSES).optional(),
 });
 
+export const insertIndexingSubmissionSchema = createInsertSchema(indexingSubmissions).omit({
+  id: true,
+  submittedAt: true,
+}).required({
+  publishJobId: true,
+  url: true,
+  service: true,
+}).extend({
+  status: z.enum(INDEXING_STATUSES).optional(),
+});
+
 // TypeScript Types
 export type Engine = typeof engines.$inferSelect;
 export type InsertEngine = z.infer<typeof insertEngineSchema>;
@@ -180,6 +219,9 @@ export type InsertContentItem = z.infer<typeof insertContentItemSchema>;
 
 export type PublishJob = typeof publishJobs.$inferSelect;
 export type InsertPublishJob = z.infer<typeof insertPublishJobSchema>;
+
+export type IndexingSubmission = typeof indexingSubmissions.$inferSelect;
+export type InsertIndexingSubmission = z.infer<typeof insertIndexingSubmissionSchema>;
 
 // Stats Type for Dashboard
 export type DashboardStats = {

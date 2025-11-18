@@ -4,6 +4,7 @@ import {
   campaigns, 
   contentItems, 
   publishJobs,
+  indexingSubmissions,
   type Engine, 
   type InsertEngine,
   type Domain,
@@ -14,6 +15,8 @@ import {
   type InsertContentItem,
   type PublishJob,
   type InsertPublishJob,
+  type IndexingSubmission,
+  type InsertIndexingSubmission,
   type DashboardStats,
   type PublishedContent,
 } from "@shared/schema";
@@ -57,6 +60,11 @@ export interface IStorage {
   getQueuedJobs(limit: number): Promise<PublishJob[]>;
   createPublishJob(job: InsertPublishJob): Promise<PublishJob>;
   updatePublishJob(id: string, updates: Partial<PublishJob>): Promise<PublishJob | undefined>;
+
+  // Indexing Submissions
+  createIndexingSubmission(submission: InsertIndexingSubmission): Promise<IndexingSubmission>;
+  getIndexingSubmissionsByJob(publishJobId: string): Promise<IndexingSubmission[]>;
+  getIndexingStats(): Promise<{ total: number; byStatus: Record<string, number>; todayCount: number }>;
 
   // Stats
   getDashboardStats(): Promise<DashboardStats>;
@@ -270,6 +278,56 @@ export class DatabaseStorage implements IStorage {
     }
     
     return updated || undefined;
+  }
+
+  // Indexing Submissions
+  async createIndexingSubmission(submission: InsertIndexingSubmission): Promise<IndexingSubmission> {
+    const [created] = await db.insert(indexingSubmissions).values(submission).returning();
+    return created;
+  }
+
+  async getIndexingSubmissionsByJob(publishJobId: string): Promise<IndexingSubmission[]> {
+    return await db
+      .select()
+      .from(indexingSubmissions)
+      .where(eq(indexingSubmissions.publishJobId, publishJobId))
+      .orderBy(desc(indexingSubmissions.submittedAt));
+  }
+
+  async getIndexingStats(): Promise<{ total: number; byStatus: Record<string, number>; todayCount: number }> {
+    // Get total count
+    const totalResult = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(indexingSubmissions);
+    const total = Number(totalResult[0]?.count || 0);
+
+    // Get count by status
+    const statusResults = await db
+      .select({
+        status: indexingSubmissions.status,
+        count: sql<number>`count(*)`,
+      })
+      .from(indexingSubmissions)
+      .groupBy(indexingSubmissions.status);
+
+    const byStatus: Record<string, number> = {};
+    statusResults.forEach(r => {
+      byStatus[r.status] = Number(r.count);
+    });
+
+    // Get today's count (submissions from the last 24 hours)
+    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const todayResult = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(indexingSubmissions)
+      .where(sql`${indexingSubmissions.submittedAt} >= ${oneDayAgo}`);
+    const todayCount = Number(todayResult[0]?.count || 0);
+
+    return {
+      total,
+      byStatus,
+      todayCount,
+    };
   }
 
   // Stats
