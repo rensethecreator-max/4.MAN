@@ -36,9 +36,26 @@ export interface FeedMetadata {
   feed_url?: string;
 }
 
-export function generateRSSFeed(items: PublishedContent[], metadata: FeedMetadata): string {
+export interface RSSFeedMetadata {
+  title: string;
+  description: string;
+  link: string;
+  feed_url: string;
+}
+
+export function generateRSSFeed(items: PublishedContent[], metadata: RSSFeedMetadata): string {
+  // Validate required metadata - link must be non-empty absolute URL
+  const link = metadata.link?.trim() || '';
+  if (!link || !link.startsWith('http')) {
+    throw new Error('RSS feed requires valid absolute URL for channel link');
+  }
+  
+  const feedUrl = metadata.feed_url?.trim() || '';
+  if (!feedUrl || !feedUrl.startsWith('http')) {
+    throw new Error('RSS feed requires valid absolute URL for feed_url');
+  }
+
   const lastBuildDate = items.length > 0 ? items[0].completedAt : new Date();
-  const link = metadata.link || metadata.home_page_url || '';
   
   const rssItems = items.map(item => `    <item>
       <title>${escapeXml(item.title)}</title>

@@ -413,10 +413,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const items = await storage.getPublishedContentByCampaign(campaignId);
 
+      // Normalize targetUrl - trim and validate, fallback to request host
+      let link = '';
+      if (campaign.targetUrl && campaign.targetUrl.trim() && campaign.targetUrl.trim().startsWith('http')) {
+        link = campaign.targetUrl.trim();
+      } else {
+        link = `${req.protocol}://${req.get("host")}`;
+      }
+
       const rssXml = generateRSSFeed(items, {
         title: `${campaign.name} - 4.MAN`,
         description: `Published content from campaign: ${campaign.name}`,
-        link: campaign.targetUrl || `${req.protocol}://${req.get("host")}`,
+        link: link,
         feed_url: `${req.protocol}://${req.get("host")}/api/feeds/campaigns/${campaignId}/rss.xml`,
       });
 
@@ -458,22 +466,55 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Campaign JSON Feed
   app.get("/api/feeds/campaigns/:campaignId/feed.json", async (req, res) => {
     try {
-      const campaignId = req.params.campaignId;
+      const { campaignId } = req.params;
+      
       const campaign = await storage.getCampaign(campaignId);
       
       if (!campaign) {
         return res.status(404).json({ message: "Campaign not found" });
       }
-
+      
       const items = await storage.getPublishedContentByCampaign(campaignId);
-
+      
+      // Normalize and validate targetUrl
+      let homePageUrl = '';
+      let canonicalOrigin = '';
+      
+      if (campaign.targetUrl && campaign.targetUrl.trim() && campaign.targetUrl.trim().startsWith('http')) {
+        homePageUrl = campaign.targetUrl.trim();
+        try {
+          canonicalOrigin = new URL(homePageUrl).origin;
+        } catch (e) {
+          // Invalid URL, fallback
+        }
+      }
+      
+      // If no valid targetUrl, try to derive from first published item
+      if (!canonicalOrigin && items.length > 0 && items[0].publishedUrl) {
+        try {
+          canonicalOrigin = new URL(items[0].publishedUrl).origin;
+        } catch (e) {
+          // Invalid publishedUrl, fallback
+        }
+      }
+      
+      // Final fallback to control panel
+      if (!canonicalOrigin) {
+        canonicalOrigin = `${req.protocol}://${req.get("host")}`;
+      }
+      
+      // Use normalized targetUrl or canonical origin for home_page_url
+      if (!homePageUrl) {
+        homePageUrl = canonicalOrigin;
+      }
+      
       const feedJson = generateJSONFeed(items, {
         title: `${campaign.name} - 4.MAN`,
         description: `Published content from campaign: ${campaign.name}`,
-        home_page_url: campaign.targetUrl || `${req.protocol}://${req.get("host")}`,
+        home_page_url: homePageUrl,
         feed_url: `${req.protocol}://${req.get("host")}/api/feeds/campaigns/${campaignId}/feed.json`,
       });
-
+      
       res.setHeader("Content-Type", "application/feed+json; charset=utf-8");
       res.send(feedJson);
     } catch (error: any) {
@@ -484,30 +525,37 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Domain RSS Feed
   app.get("/api/feeds/domains/:domainId/rss.xml", async (req, res) => {
     try {
-      const domainId = req.params.domainId;
+      const { domainId } = req.params;
+      
       const domain = await storage.getDomain(domainId);
       
       if (!domain) {
         return res.status(404).json({ message: "Domain not found" });
       }
-
+      
       const items = await storage.getPublishedContentByDomain(domainId);
-
-      // Ensure valid link - use domain if valid, otherwise fallback to request host
-      const domainLink = domain.domain && domain.domain.trim() 
-        ? `https://${domain.domain}` 
-        : `${req.protocol}://${req.get("host")}`;
-
+      
+      // Strict validation - domain must have valid domain field
+      if (!domain.domain || !domain.domain.trim()) {
+        return res.status(503).json({ 
+          message: "Domain configuration incomplete - domain field is empty" 
+        });
+      }
+      
+      const domainLink = `https://${domain.domain.trim()}`;
+      const feedUrl = `${req.protocol}://${req.get("host")}/api/feeds/domains/${domainId}/rss.xml`;
+      
       const rssXml = generateRSSFeed(items, {
-        title: `${domain.domain || 'Domain'} - 4.MAN`,
-        description: `Published content for ${domain.domain || 'this domain'}`,
+        title: `${domain.domain} - 4.MAN`,
+        description: `Published content for ${domain.domain}`,
         link: domainLink,
-        feed_url: `${req.protocol}://${req.get("host")}/api/feeds/domains/${domainId}/rss.xml`,
+        feed_url: feedUrl,
       });
-
+      
       res.setHeader("Content-Type", "application/rss+xml; charset=utf-8");
       res.send(rssXml);
     } catch (error: any) {
+      console.error('Domain RSS feed error:', error);
       res.status(500).json({ message: error.message });
     }
   });
@@ -552,14 +600,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const items = await storage.getPublishedContentByDomain(domainId);
 
+      // Strict validation - domain must have valid domain field (same as RSS feed)
+      if (!domain.domain || !domain.domain.trim()) {
+        return res.status(503).json({ 
+          message: "Domain configuration incomplete - domain field is empty" 
+        });
+      }
+
       // Use domain origin for both home_page_url AND feed_url
-      const domainOrigin = domain.domain && domain.domain.trim()
-        ? `https://${domain.domain}`
-        : `${req.protocol}://${req.get("host")}`;
+      const domainOrigin = `https://${domain.domain.trim()}`;
 
       const feedJson = generateJSONFeed(items, {
-        title: `${domain.domain || 'Domain'} - 4.MAN`,
-        description: `Published content for domain: ${domain.domain || 'this domain'}`,
+        title: `${domain.domain} - 4.MAN`,
+        description: `Published content for domain: ${domain.domain}`,
         home_page_url: domainOrigin,
         feed_url: `${domainOrigin}/feed.json`,
       });
@@ -615,12 +668,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/feeds/feed.json", async (req, res) => {
     try {
       const items = await storage.getAllPublishedContent();
+      
+      // Global feed uses control panel origin (it's an aggregation)
+      const controlPanelOrigin = `${req.protocol}://${req.get("host")}`;
 
       const feedJson = generateJSONFeed(items, {
         title: "4.MAN - All Published Content",
         description: "All published content across all campaigns and domains",
-        home_page_url: `${req.protocol}://${req.get("host")}`,
-        feed_url: `${req.protocol}://${req.get("host")}/api/feeds/feed.json`,
+        home_page_url: controlPanelOrigin,
+        feed_url: `${controlPanelOrigin}/api/feeds/feed.json`,
       });
 
       res.setHeader("Content-Type", "application/feed+json; charset=utf-8");

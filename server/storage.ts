@@ -407,15 +407,28 @@ export class DatabaseStorage implements IStorage {
       )
       .orderBy(desc(publishJobs.completedAt));
 
-    return results.map(r => ({
-      title: r.title,
-      htmlBody: r.htmlBody,
-      publishedUrl: r.publishedUrl as string,
-      completedAt: r.completedAt as Date,
-      campaignId: r.campaignId,
-      campaignName: r.campaignName,
-      targetUrl: r.targetUrl,
-    }));
+    // Additional defensive filter - ensure URLs are non-empty absolute URLs
+    return results
+      .filter(r => {
+        // Validate publishedUrl is absolute URL
+        if (!r.publishedUrl || !r.publishedUrl.trim() || !r.publishedUrl.trim().startsWith('http')) {
+          return false;
+        }
+        // Validate completedAt exists
+        if (!r.completedAt) {
+          return false;
+        }
+        return true;
+      })
+      .map(r => ({
+        title: r.title,
+        htmlBody: r.htmlBody,
+        publishedUrl: r.publishedUrl as string,
+        completedAt: r.completedAt as Date,
+        campaignId: r.campaignId,
+        campaignName: r.campaignName,
+        targetUrl: r.targetUrl,
+      }));
   }
 
   async getPublishedContentByDomain(domainId: string): Promise<PublishedContent[]> {
@@ -442,15 +455,28 @@ export class DatabaseStorage implements IStorage {
       )
       .orderBy(desc(publishJobs.completedAt));
 
-    return results.map(r => ({
-      title: r.title,
-      htmlBody: r.htmlBody,
-      publishedUrl: r.publishedUrl as string,
-      completedAt: r.completedAt as Date,
-      campaignId: r.campaignId,
-      campaignName: r.campaignName,
-      targetUrl: r.targetUrl,
-    }));
+    // Additional defensive filter - ensure URLs are non-empty absolute URLs
+    return results
+      .filter(r => {
+        // Validate publishedUrl is absolute URL
+        if (!r.publishedUrl || !r.publishedUrl.trim() || !r.publishedUrl.trim().startsWith('http')) {
+          return false;
+        }
+        // Validate completedAt exists
+        if (!r.completedAt) {
+          return false;
+        }
+        return true;
+      })
+      .map(r => ({
+        title: r.title,
+        htmlBody: r.htmlBody,
+        publishedUrl: r.publishedUrl as string,
+        completedAt: r.completedAt as Date,
+        campaignId: r.campaignId,
+        campaignName: r.campaignName,
+        targetUrl: r.targetUrl,
+      }));
   }
 
   async getAllPublishedContent(): Promise<PublishedContent[]> {
@@ -476,15 +502,28 @@ export class DatabaseStorage implements IStorage {
       )
       .orderBy(desc(publishJobs.completedAt));
 
-    return results.map(r => ({
-      title: r.title,
-      htmlBody: r.htmlBody,
-      publishedUrl: r.publishedUrl as string,
-      completedAt: r.completedAt as Date,
-      campaignId: r.campaignId,
-      campaignName: r.campaignName,
-      targetUrl: r.targetUrl,
-    }));
+    // Additional defensive filter - ensure URLs are non-empty absolute URLs
+    return results
+      .filter(r => {
+        // Validate publishedUrl is absolute URL
+        if (!r.publishedUrl || !r.publishedUrl.trim() || !r.publishedUrl.trim().startsWith('http')) {
+          return false;
+        }
+        // Validate completedAt exists
+        if (!r.completedAt) {
+          return false;
+        }
+        return true;
+      })
+      .map(r => ({
+        title: r.title,
+        htmlBody: r.htmlBody,
+        publishedUrl: r.publishedUrl as string,
+        completedAt: r.completedAt as Date,
+        campaignId: r.campaignId,
+        campaignName: r.campaignName,
+        targetUrl: r.targetUrl,
+      }));
   }
 }
 
