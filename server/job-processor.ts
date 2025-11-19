@@ -1,8 +1,9 @@
-import { storage } from "./storage";
+import { storage, indexingStorage } from "./storage";
 import { publishContent } from "./publishers";
 import { db } from "./db";
 import { engines, contentItems, domains, campaigns } from "@shared/schema";
 import { eq } from "drizzle-orm";
+import { IndexNowClient } from "./indexing/indexnow-client";
 
 const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 1000; // 1 second
@@ -108,6 +109,46 @@ function normalizePublishedUrl(url: string | null | undefined, domainRecord?: an
   } catch (e) {
     console.warn(`[JobProcessor] Cannot resolve URL: ${trimmedUrl} with base: ${domainBase}`);
     return null;
+  }
+}
+
+/**
+ * Submit a URL to IndexNow for search engine indexing.
+ * Non-blocking helper function that updates the indexing submission record with the result.
+ */
+async function submitToIndexNow(url: string, submissionId: string): Promise<void> {
+  try {
+    const client = new IndexNowClient();
+    const result = await client.submitUrl(url, 'indexnow');
+    
+    // Update submission record with result (using the ID passed directly)
+    if (result.success) {
+      await indexingStorage.updateIndexingSubmission(submissionId, {
+        status: 'success',
+        responseData: result.responseData,
+        errorMessage: undefined,
+      });
+      console.log(`[JobProcessor] IndexNow result for ${url}: SUCCESS`);
+    } else {
+      await indexingStorage.updateIndexingSubmission(submissionId, {
+        status: 'failed',
+        responseData: result.responseData,
+        errorMessage: result.errorMessage,
+      });
+      console.log(`[JobProcessor] IndexNow result for ${url}: FAILED - ${result.errorMessage}`);
+    }
+  } catch (error: any) {
+    // Update submission to failed status before logging
+    try {
+      await indexingStorage.updateIndexingSubmission(submissionId, {
+        status: 'failed',
+        responseData: undefined,
+        errorMessage: `Exception: ${error.message || 'Unknown error'}`,
+      });
+    } catch (updateError: any) {
+      console.error(`[JobProcessor] Failed to update submission ${submissionId} after exception:`, updateError);
+    }
+    console.error(`[JobProcessor] IndexNow submission exception for ${url}:`, error);
   }
 }
 
@@ -231,6 +272,34 @@ export async function processPublishJob(jobId: string): Promise<void> {
 
           // Update campaign status
           await storage.updateCampaignStatus(contentItem.campaignId);
+
+          // Auto-submit to IndexNow if enabled and publishedUrl exists (completely fire-and-forget)
+          const autoIndexingEnabled = process.env.AUTO_INDEXING_ENABLED !== 'false';
+          
+          if (autoIndexingEnabled && normalizedUrl) {
+            console.log(`[JobProcessor] Auto-indexing enabled - submitting ${normalizedUrl} to IndexNow`);
+            
+            // Fire-and-forget: create submission and submit to IndexNow asynchronously
+            // Using .then() instead of await ensures job success is never blocked by indexing
+            indexingStorage.createIndexingSubmission({
+              publishJobId: jobId,
+              url: normalizedUrl,
+              service: 'indexnow',
+              status: 'pending',
+            })
+            .then(submission => {
+              // Submit to IndexNow API (non-blocking)
+              submitToIndexNow(normalizedUrl, submission.id).catch(err => {
+                console.error(`[JobProcessor] IndexNow submission failed for ${normalizedUrl}:`, err);
+              });
+            })
+            .catch(error => {
+              console.error(`[JobProcessor] Failed to create indexing submission for ${normalizedUrl}:`, error);
+              // Indexing failure never affects job status
+            });
+          } else if (!autoIndexingEnabled) {
+            console.log(`[JobProcessor] Auto-indexing disabled - skipping IndexNow submission for ${normalizedUrl}`);
+          }
 
           return;
         }

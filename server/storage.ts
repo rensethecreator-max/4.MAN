@@ -57,14 +57,10 @@ export interface IStorage {
   getAllPublishJobs(): Promise<PublishJob[]>;
   getRecentPublishJobs(limit: number): Promise<PublishJob[]>;
   getPublishJob(id: string): Promise<PublishJob | undefined>;
+  getPublishJobByUrl(url: string): Promise<PublishJob | undefined>;
   getQueuedJobs(limit: number): Promise<PublishJob[]>;
   createPublishJob(job: InsertPublishJob): Promise<PublishJob>;
   updatePublishJob(id: string, updates: Partial<PublishJob>): Promise<PublishJob | undefined>;
-
-  // Indexing Submissions
-  createIndexingSubmission(submission: InsertIndexingSubmission): Promise<IndexingSubmission>;
-  getIndexingSubmissionsByJob(publishJobId: string): Promise<IndexingSubmission[]>;
-  getIndexingStats(): Promise<{ total: number; byStatus: Record<string, number>; todayCount: number }>;
 
   // Stats
   getDashboardStats(): Promise<DashboardStats>;
@@ -79,7 +75,27 @@ export interface IStorage {
   getAllPublishedContent(): Promise<PublishedContent[]>;
 }
 
-export class DatabaseStorage implements IStorage {
+/**
+ * Interface for storage implementations that support search engine indexing.
+ * Implementations of IStorage that don't support indexing can skip this interface.
+ */
+export interface IIndexingStorage {
+  createIndexingSubmission(submission: InsertIndexingSubmission): Promise<IndexingSubmission>;
+  updateIndexingSubmission(
+    id: string,
+    data: {
+      status?: string;
+      responseData?: any;
+      errorMessage?: string;
+    }
+  ): Promise<void>;
+  getIndexingSubmission(id: string): Promise<IndexingSubmission | undefined>;
+  getAllIndexingSubmissions(filters?: { status?: string; service?: string; limit?: number }): Promise<IndexingSubmission[]>;
+  getIndexingSubmissionsByJob(publishJobId: string): Promise<IndexingSubmission[]>;
+  getIndexingStats(): Promise<{ total: number; byStatus: Record<string, number>; todayCount: number }>;
+}
+
+export class DatabaseStorage implements IStorage, IIndexingStorage {
   // Engines
   async getAllEngines(): Promise<Engine[]> {
     return await db.select().from(engines).orderBy(desc(engines.createdAt));
@@ -221,6 +237,11 @@ export class DatabaseStorage implements IStorage {
     return job || undefined;
   }
 
+  async getPublishJobByUrl(url: string): Promise<PublishJob | undefined> {
+    const [job] = await db.select().from(publishJobs).where(eq(publishJobs.publishedUrl, url));
+    return job || undefined;
+  }
+
   async getQueuedJobs(limit: number): Promise<PublishJob[]> {
     return await db
       .select()
@@ -284,6 +305,56 @@ export class DatabaseStorage implements IStorage {
   async createIndexingSubmission(submission: InsertIndexingSubmission): Promise<IndexingSubmission> {
     const [created] = await db.insert(indexingSubmissions).values(submission).returning();
     return created;
+  }
+
+  async updateIndexingSubmission(
+    id: string,
+    data: {
+      status?: string;
+      responseData?: any;
+      errorMessage?: string;
+    }
+  ): Promise<void> {
+    await db
+      .update(indexingSubmissions)
+      .set({
+        status: data.status,
+        responseData: data.responseData,
+        errorMessage: data.errorMessage,
+      })
+      .where(eq(indexingSubmissions.id, id));
+  }
+
+  async getIndexingSubmission(id: string): Promise<IndexingSubmission | undefined> {
+    const [submission] = await db
+      .select()
+      .from(indexingSubmissions)
+      .where(eq(indexingSubmissions.id, id));
+    return submission || undefined;
+  }
+
+  async getAllIndexingSubmissions(filters?: { status?: string; service?: string; limit?: number }): Promise<IndexingSubmission[]> {
+    let query = db.select().from(indexingSubmissions);
+
+    const conditions = [];
+    if (filters?.status) {
+      conditions.push(eq(indexingSubmissions.status, filters.status));
+    }
+    if (filters?.service) {
+      conditions.push(eq(indexingSubmissions.service, filters.service));
+    }
+
+    if (conditions.length > 0) {
+      query = query.where(and(...conditions)) as any;
+    }
+
+    query = query.orderBy(desc(indexingSubmissions.submittedAt)) as any;
+
+    if (filters?.limit) {
+      query = query.limit(filters.limit) as any;
+    }
+
+    return await query;
   }
 
   async getIndexingSubmissionsByJob(publishJobId: string): Promise<IndexingSubmission[]> {
@@ -586,3 +657,6 @@ export class DatabaseStorage implements IStorage {
 }
 
 export const storage = new DatabaseStorage();
+
+// Export indexing storage (same instance, different interface)
+export const indexingStorage: IIndexingStorage = storage;

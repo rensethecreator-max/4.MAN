@@ -1,6 +1,6 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
-import { storage } from "./storage";
+import { storage, indexingStorage } from "./storage";
 import { processPublishJob } from "./job-processor";
 import { 
   insertEngineSchema, 
@@ -8,6 +8,7 @@ import {
   insertCampaignSchema, 
   insertContentItemSchema,
   insertPublishJobSchema,
+  insertIndexingSubmissionSchema,
 } from "@shared/schema";
 import { 
   enqueueJob, 
@@ -18,6 +19,8 @@ import {
 } from "./queue/publish-queue";
 import { isQueueEnabled } from "./queue/config";
 import { generateRSSFeed, generateSitemap, generateJSONFeed } from "./feeds/generators";
+import { IndexNowClient } from "./indexing/indexnow-client";
+import { z } from "zod";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // ===== ENGINES =====
@@ -716,6 +719,282 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(201).json(campaign);
     } catch (error: any) {
       res.status(400).json({ message: error.message });
+    }
+  });
+
+  // ===== INDEXING =====
+  
+  // Manual indexing - single URL
+  app.post("/api/indexing/submit", async (req, res) => {
+    try {
+      const schema = z.object({
+        url: z.string().url(),
+        service: z.enum(['indexnow', 'bing', 'yandex']).optional().default('bing'),
+      });
+      
+      const { url, service } = schema.parse(req.body);
+
+      // Find publish job by URL using efficient targeted query
+      const publishJob = await storage.getPublishJobByUrl(url);
+
+      if (!publishJob) {
+        return res.status(404).json({ 
+          message: "URL not found in system. Only URLs published through 4.MAN can be indexed." 
+        });
+      }
+
+      // Validate submission data against schema
+      const submissionData = insertIndexingSubmissionSchema.parse({
+        publishJobId: publishJob.id,
+        url,
+        service,
+        status: 'pending',
+      });
+
+      // Create submission record
+      const submission = await indexingStorage.createIndexingSubmission(submissionData);
+
+      // Fire-and-forget: Submit to IndexNow in background
+      (async () => {
+        try {
+          const indexNowClient = new IndexNowClient();
+          const result = await indexNowClient.submitUrl(url, service);
+          
+          // Update submission status
+          await indexingStorage.updateIndexingSubmission(submission.id, {
+            status: result.success ? 'success' : 'failed',
+            responseData: result.responseData,
+            errorMessage: result.errorMessage,
+          });
+        } catch (error: any) {
+          console.error(`[Indexing] Error submitting URL ${url}:`, error);
+          await indexingStorage.updateIndexingSubmission(submission.id, {
+            status: 'failed',
+            errorMessage: error.message,
+          });
+        }
+      })();
+
+      res.status(201).json({ success: true, submission });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  // Manual indexing - bulk URLs
+  app.post("/api/indexing/bulk-submit", async (req, res) => {
+    try {
+      const schema = z.object({
+        urls: z.array(z.string().url()).min(1),
+        service: z.enum(['indexnow', 'bing', 'yandex']).optional().default('bing'),
+      });
+      
+      const { urls, service } = schema.parse(req.body);
+
+      // Find publish jobs for all URLs using efficient targeted queries
+      const submissions = [];
+      const notFoundUrls = [];
+
+      for (const url of urls) {
+        const publishJob = await storage.getPublishJobByUrl(url);
+        
+        if (!publishJob) {
+          notFoundUrls.push(url);
+          continue;
+        }
+
+        // Validate submission data against schema
+        const submissionData = insertIndexingSubmissionSchema.parse({
+          publishJobId: publishJob.id,
+          url,
+          service,
+          status: 'pending',
+        });
+
+        // Create submission record
+        const submission = await indexingStorage.createIndexingSubmission(submissionData);
+        
+        submissions.push(submission);
+      }
+
+      // Fire-and-forget: Submit all URLs to IndexNow in background
+      if (submissions.length > 0) {
+        (async () => {
+          try {
+            const indexNowClient = new IndexNowClient();
+            const validUrls = submissions.map(s => s.url);
+            const results = await indexNowClient.submitUrls(validUrls, service);
+            
+            // Update each submission status
+            for (let i = 0; i < submissions.length; i++) {
+              const submission = submissions[i];
+              const result = results[i];
+              
+              await indexingStorage.updateIndexingSubmission(submission.id, {
+                status: result.success ? 'success' : 'failed',
+                responseData: result.responseData,
+                errorMessage: result.errorMessage,
+              });
+            }
+          } catch (error: any) {
+            console.error('[Indexing] Error submitting bulk URLs:', error);
+            for (const submission of submissions) {
+              await indexingStorage.updateIndexingSubmission(submission.id, {
+                status: 'failed',
+                errorMessage: error.message,
+              });
+            }
+          }
+        })();
+      }
+
+      const response: any = { 
+        success: true, 
+        submissions,
+        count: submissions.length,
+      };
+
+      if (notFoundUrls.length > 0) {
+        response.notFound = notFoundUrls;
+        response.message = `${notFoundUrls.length} URL(s) not found in system`;
+      }
+
+      res.status(201).json(response);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  // Campaign bulk indexing
+  app.post("/api/campaigns/:id/index", async (req, res) => {
+    try {
+      const campaignId = req.params.id;
+      const schema = z.object({
+        service: z.enum(['indexnow', 'bing', 'yandex']).optional().default('bing'),
+      });
+      
+      const { service } = schema.parse(req.body);
+
+      const campaign = await storage.getCampaign(campaignId);
+      if (!campaign) {
+        return res.status(404).json({ message: "Campaign not found" });
+      }
+
+      // Get all published URLs from this campaign
+      const publishedContent = await storage.getPublishedContentByCampaign(campaignId);
+      
+      if (publishedContent.length === 0) {
+        return res.status(400).json({ 
+          message: "No published URLs found in this campaign" 
+        });
+      }
+
+      // Get publish jobs for these URLs using efficient targeted queries
+      const submissions = [];
+      for (const content of publishedContent) {
+        if (!content.publishedUrl) continue;
+        
+        const job = await storage.getPublishJobByUrl(content.publishedUrl);
+        if (!job || job.status !== 'success') continue;
+
+        // Validate submission data against schema
+        const submissionData = insertIndexingSubmissionSchema.parse({
+          publishJobId: job.id,
+          url: job.publishedUrl,
+          service,
+          status: 'pending',
+        });
+
+        // Create submission record
+        const submission = await indexingStorage.createIndexingSubmission(submissionData);
+        submissions.push(submission);
+      }
+
+      // Fire-and-forget: Submit all URLs to IndexNow in background
+      if (submissions.length > 0) {
+        (async () => {
+          try {
+            const indexNowClient = new IndexNowClient();
+            const urls = submissions.map(s => s.url);
+            const results = await indexNowClient.submitUrls(urls, service);
+            
+            // Update each submission status
+            for (let i = 0; i < submissions.length; i++) {
+              const submission = submissions[i];
+              const result = results[i];
+              
+              await indexingStorage.updateIndexingSubmission(submission.id, {
+                status: result.success ? 'success' : 'failed',
+                responseData: result.responseData,
+                errorMessage: result.errorMessage,
+              });
+            }
+          } catch (error: any) {
+            console.error(`[Indexing] Error submitting campaign ${campaignId} URLs:`, error);
+            for (const submission of submissions) {
+              await indexingStorage.updateIndexingSubmission(submission.id, {
+                status: 'failed',
+                errorMessage: error.message,
+              });
+            }
+          }
+        })();
+      }
+
+      res.json({ 
+        success: true, 
+        count: submissions.length, 
+        submissions 
+      });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  // Get all indexing submissions with optional filters
+  app.get("/api/indexing/submissions", async (req, res) => {
+    try {
+      const filters: any = {};
+      
+      if (req.query.status) {
+        filters.status = req.query.status as string;
+      }
+      if (req.query.service) {
+        filters.service = req.query.service as string;
+      }
+      if (req.query.limit) {
+        filters.limit = parseInt(req.query.limit as string);
+      }
+
+      const submissions = await indexingStorage.getAllIndexingSubmissions(filters);
+      res.json(submissions);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Get single indexing submission by ID
+  app.get("/api/indexing/submissions/:id", async (req, res) => {
+    try {
+      const submission = await indexingStorage.getIndexingSubmission(req.params.id);
+      
+      if (!submission) {
+        return res.status(404).json({ message: "Indexing submission not found" });
+      }
+
+      res.json(submission);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Get indexing statistics
+  app.get("/api/indexing/stats", async (req, res) => {
+    try {
+      const stats = await indexingStorage.getIndexingStats();
+      res.json(stats);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
     }
   });
 
