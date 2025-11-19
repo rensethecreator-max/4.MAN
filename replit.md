@@ -1,7 +1,13 @@
 # 4.MAN - 4 Minute Authority Network
 
 ## Overview
-4.MAN is an enterprise-grade admin control panel designed for orchestrating high-volume content distribution across a network of 50-100+ publishing engines. It automates content publishing to platforms like Telegraph clones, WordPress, static sites, GitHub Gists, and paste platforms, capable of handling 300K-750K posts per day. The system provides a centralized dashboard for administrators to create campaigns, manage publishing engines, configure domains, monitor jobs, and track performance, aiming to streamline content distribution and improve operational efficiency. Key capabilities include comprehensive feed generation (RSS, Sitemap, JSON) and an automated IndexNow indexing system for improved search engine visibility.
+4.MAN is an enterprise-grade admin control panel designed for orchestrating high-volume content distribution across a network of 50-100+ publishing engines. It automates content publishing to platforms like Telegraph clones, WordPress, static sites, GitHub Gists, and paste platforms, capable of handling 300K-750K posts per day. The system provides a centralized dashboard for administrators to create campaigns, manage publishing engines, configure domains, monitor jobs, and track performance, aiming to streamline content distribution and improve operational efficiency.
+
+**Phase 1 (Complete)**: 5 production-ready publishers with real API integrations (Telegraph, WordPress, GitHub Gist, Pastebin, Netlify), comprehensive feed generation (RSS, Sitemap, JSON), and automated IndexNow indexing system.
+
+**Phase 2 (Complete)**: Fleet management capabilities including bulk engine import, engine cloning, bulk domain assignment, fleet health dashboard with performance analytics, and comprehensive batch operations for engines/domains.
+
+**Phase 3 (Complete)**: Safety engine with risk scoring system, content safety validation (7 check types), publishing pattern analysis for detecting suspicious behavior, RSS pinger integration (Pingomatic/Google/Bing), and advanced indexing strategies with staggered submissions and intelligent queuing.
 
 ## User Preferences
 Preferred communication style: Simple, everyday language.
@@ -13,11 +19,16 @@ The frontend is built with **React** and **TypeScript**, using **Vite** for tool
 
 **Routing Structure:**
 - `/` (Dashboard)
-- `/engines` (Engine management)
-- `/domains` (Domain configuration)
+- `/engines` (Engine management with bulk import, cloning, batch operations)
+- `/domains` (Domain configuration with bulk assignment)
 - `/campaigns` (Campaign management)
-- `/content` (Content item management)
-- `/jobs` (Publishing job status)
+- `/content` (Content item management with safety checks)
+- `/jobs` (Publishing job status with RSS ping tracking)
+- `/fleet-health` (Fleet performance analytics and monitoring)
+- `/safety-checks` (Content safety validation history)
+- `/patterns` (Publishing pattern analysis and anomaly detection)
+- `/rss-pings` (RSS pinger history and statistics)
+- `/indexing` (IndexNow configuration and queue management)
 
 ### Backend Architecture
 The backend uses **Node.js** with **Express** and **TypeScript**. **Drizzle ORM** manages database interactions with **Neon serverless PostgreSQL**. **Zod** handles schema validation, and **BullMQ** with **Redis** manages job queues.
@@ -38,17 +49,47 @@ RESTful endpoints under `/api` provide CRUD operations for core entities (engine
 An `IStorage` interface abstracts database logic. It supports transactions via Drizzle ORM and uses Drizzle's relations API for relational queries. All insert operations are validated with drizzle-zod schemas.
 
 **Database Schema:**
-- **Engines:** Tracks publishing platforms, credentials, rate limits, and status.
-- **Domains:** Manages domain assignments to engines.
+
+*Core Tables:*
+- **Engines:** Tracks publishing platforms, credentials, rate limits, status, and risk scores.
+- **Domains:** Manages domain assignments to engines with risk scores.
 - **Campaigns:** Controls campaign lifecycle, progress tracking, and external IDs.
 - **Content Items:** Stores HTML content, titles, slugs, and campaign associations.
 - **Publish Jobs:** Manages job status (queued, processing, success, failed), links to engines, content, campaigns, and tracks published URLs and errors.
 
-**Relations:** Engines, Domains, Campaigns, Content Items, and Publish Jobs are interconnected via foreign keys to ensure data integrity.
+*Safety & Analytics Tables:*
+- **Safety Checks:** Stores content validation results with check types, severity levels, and detailed issue reports.
+- **Publishing Patterns:** Tracks timing patterns per engine/campaign with anomaly scoring and pattern type classification.
+- **Risk Scores:** Automatically calculated for engines and domains based on failure rates, velocity, and consecutive failures.
+
+*Indexing & SEO Tables:*
+- **Indexing Submissions:** Tracks IndexNow submissions with service, status, and response data.
+- **Indexing Configs:** Stores advanced indexing configuration (strategy, batch size, delays, retry settings).
+- **Pending Index URLs:** Queue for staggered/batched IndexNow submissions.
+- **RSS Pings:** Logs RSS pinger submissions to Pingomatic, Google, and Bing with success tracking.
+
+**Relations:** All tables are interconnected via foreign keys to ensure data integrity and enable comprehensive analytics across the publishing pipeline.
 
 ### Core Features
-- **Feed Generation System:** Provides 9 production-ready feed endpoints (Campaign/Domain/Global for RSS, Sitemap, JSON) with dynamic querying, defensive validation, and proper URL normalization.
-- **IndexNow Automated Indexing System:** Implements automated indexing with a centralized configuration and comprehensive API. It includes an `indexing_submissions` table for tracking, an IndexNow client with retry logic, auto-indexing triggers on successful publishing, and API routes for manual and bulk submissions.
+
+**Phase 1 - Publishing Infrastructure:**
+- **5 Production Publishers:** Telegraph (HTML conversion with inline images), WordPress (REST API), GitHub Gist (HTML gists), Pastebin (HTML pastes), Netlify (ZIP deployment). All with optional field handling and comprehensive error recovery.
+- **Feed Generation System:** 9 production-ready feed endpoints (Campaign/Domain/Global for RSS, Sitemap, JSON) with dynamic querying, defensive validation, and URL normalization.
+- **IndexNow Automated Indexing:** Auto-indexing triggers on successful publishing with retry logic, manual/bulk submission endpoints, and comprehensive tracking.
+
+**Phase 2 - Fleet Management:**
+- **Bulk Engine Import:** JSON upload for creating multiple engines at once with validation and transaction support.
+- **Engine Cloning:** Duplicate existing engine configurations with new credentials requirement.
+- **Bulk Domain Assignment:** Assign multiple domains to engines in one operation with domain validation.
+- **Fleet Health Dashboard:** Real-time analytics showing engine stats, performance by platform, top performers, problem engines, and rate limit monitoring.
+- **Batch Operations:** Multi-select UI for engines and domains with bulk enable/pause/disable/delete/reassign capabilities.
+
+**Phase 3 - Safety Engine:**
+- **Risk Scoring System:** Automatic risk score calculation (0-100) for engines and domains based on failure rates, publishing velocity, and consecutive failures. Auto-updates after each publish job.
+- **Content Safety Checks:** 7 validation types including duplicate detection, spam detection, malicious URLs, suspicious capitalization, keyword stuffing, content length validation, and policy violations. Severity-based scoring (low/medium/high).
+- **Publishing Pattern Analysis:** Detects burst patterns (5+ posts in 5 min), suspicious timing (exact intervals, same time patterns), nighttime/weekend activity. Provides recommendations for safer publishing schedules.
+- **RSS Pinger Integration:** Automatic XML-RPC pinging to Pingomatic, Google Blog Search, and Bing Webmaster after successful publishes. Fire-and-forget pattern with per-engine configuration.
+- **Advanced Indexing Strategies:** Three strategies (immediate, staggered, batched) with configurable batch sizes (1-1000 URLs), random delays (5-30s), persistent queue with background processor (5-minute intervals), and retry logic with exponential backoff.
 
 ## External Dependencies
 
