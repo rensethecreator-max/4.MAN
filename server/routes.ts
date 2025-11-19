@@ -159,6 +159,112 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.post("/api/campaigns/:id/reindex", async (req, res) => {
+    try {
+      const campaignId = req.params.id;
+      
+      const campaign = await storage.getCampaign(campaignId);
+      if (!campaign) {
+        return res.status(404).json({ message: "Campaign not found" });
+      }
+
+      const jobs = await storage.getSuccessfulPublishJobsForCampaign(campaignId);
+      
+      // Create array of { job, url } for jobs with valid URLs
+      const jobsWithUrls = jobs
+        .map((job) => ({ job, url: job.publishedUrl }))
+        .filter(item => item.url && item.url.trim() !== '');
+
+      if (jobsWithUrls.length === 0) {
+        return res.status(400).json({ error: "No published URLs to reindex" });
+      }
+
+      // Check IndexNow configuration
+      if (!indexingConfig.apiKey) {
+        console.warn('[Reindex] Running in mock mode - no IndexNow API key configured');
+      }
+
+      const urls = jobsWithUrls.map(item => item.url as string);
+      const client = new IndexNowClient();
+      const results = await client.submitUrls(urls, 'indexnow');
+
+      // Check if we got a batched error response
+      if (results.length === 1 && !results[0].success && jobsWithUrls.length > 1) {
+        console.warn('[Reindex] Received single error for multiple URLs:', results[0]);
+        // Treat as failure for all URLs
+        const batchError = results[0];
+        const submissions = [];
+        
+        for (const { job, url } of jobsWithUrls) {
+          const submission = await indexingStorage.createIndexingSubmission({
+            publishJobId: job.id,
+            url: url,
+            service: 'indexnow',
+            status: 'failed',
+            responseData: batchError.responseData || null,
+            errorMessage: batchError.errorMessage || 'Batch submission failed',
+          });
+          submissions.push(submission);
+        }
+        
+        return res.json({
+          success: false,
+          urlCount: urls.length,
+          submissions,
+          error: 'IndexNow batch submission failed',
+          message: batchError.errorMessage || 'Unknown error'
+        });
+      }
+
+      // Validate normal per-URL response
+      if (results.length !== jobsWithUrls.length) {
+        console.error('[Reindex] Result count mismatch:', {
+          expected: jobsWithUrls.length,
+          received: results.length
+        });
+        return res.status(502).json({ 
+          error: "Indexing service returned unexpected response",
+          message: `Expected ${jobsWithUrls.length} results but received ${results.length}`
+        });
+      }
+
+      // Now iterate through jobsWithUrls and results together (same length)
+      const submissions = [];
+      for (let i = 0; i < jobsWithUrls.length; i++) {
+        const { job, url } = jobsWithUrls[i];
+        const result = results[i];
+        
+        // Defensive check: Ensure result exists
+        if (!result) {
+          console.error(`[Reindex] Missing result for index ${i}, URL: ${url}`);
+          continue; // Skip this submission
+        }
+        
+        const submission = await indexingStorage.createIndexingSubmission({
+          publishJobId: job.id,
+          url: url,
+          service: 'indexnow',
+          status: result.success ? 'success' : 'failed',
+          responseData: result.responseData || null,
+          errorMessage: result.errorMessage || null,
+        });
+        submissions.push(submission);
+      }
+
+      res.json({
+        success: true,
+        urlCount: urls.length,
+        submissions,
+      });
+    } catch (error: any) {
+      console.error('[Reindex] Error:', error);
+      res.status(500).json({ 
+        error: "Failed to reindex URLs", 
+        message: error.message 
+      });
+    }
+  });
+
   // ===== CONTENT ITEMS =====
   app.get("/api/content-items", async (req, res) => {
     try {
@@ -188,6 +294,112 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(201).json(item);
     } catch (error: any) {
       res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/content/:id/reindex", async (req, res) => {
+    try {
+      const contentItemId = req.params.id;
+      
+      const contentItem = await storage.getContentItem(contentItemId);
+      if (!contentItem) {
+        return res.status(404).json({ message: "Content item not found" });
+      }
+
+      const jobs = await storage.getSuccessfulPublishJobsForContent(contentItemId);
+      
+      // Create array of { job, url } for jobs with valid URLs
+      const jobsWithUrls = jobs
+        .map((job) => ({ job, url: job.publishedUrl }))
+        .filter(item => item.url && item.url.trim() !== '');
+
+      if (jobsWithUrls.length === 0) {
+        return res.status(400).json({ error: "No published URLs to reindex" });
+      }
+
+      // Check IndexNow configuration
+      if (!indexingConfig.apiKey) {
+        console.warn('[Reindex] Running in mock mode - no IndexNow API key configured');
+      }
+
+      const urls = jobsWithUrls.map(item => item.url as string);
+      const client = new IndexNowClient();
+      const results = await client.submitUrls(urls, 'indexnow');
+
+      // Check if we got a batched error response
+      if (results.length === 1 && !results[0].success && jobsWithUrls.length > 1) {
+        console.warn('[Reindex] Received single error for multiple URLs:', results[0]);
+        // Treat as failure for all URLs
+        const batchError = results[0];
+        const submissions = [];
+        
+        for (const { job, url } of jobsWithUrls) {
+          const submission = await indexingStorage.createIndexingSubmission({
+            publishJobId: job.id,
+            url: url,
+            service: 'indexnow',
+            status: 'failed',
+            responseData: batchError.responseData || null,
+            errorMessage: batchError.errorMessage || 'Batch submission failed',
+          });
+          submissions.push(submission);
+        }
+        
+        return res.json({
+          success: false,
+          urlCount: urls.length,
+          submissions,
+          error: 'IndexNow batch submission failed',
+          message: batchError.errorMessage || 'Unknown error'
+        });
+      }
+
+      // Validate normal per-URL response
+      if (results.length !== jobsWithUrls.length) {
+        console.error('[Reindex] Result count mismatch:', {
+          expected: jobsWithUrls.length,
+          received: results.length
+        });
+        return res.status(502).json({ 
+          error: "Indexing service returned unexpected response",
+          message: `Expected ${jobsWithUrls.length} results but received ${results.length}`
+        });
+      }
+
+      // Now iterate through jobsWithUrls and results together (same length)
+      const submissions = [];
+      for (let i = 0; i < jobsWithUrls.length; i++) {
+        const { job, url } = jobsWithUrls[i];
+        const result = results[i];
+        
+        // Defensive check: Ensure result exists
+        if (!result) {
+          console.error(`[Reindex] Missing result for index ${i}, URL: ${url}`);
+          continue; // Skip this submission
+        }
+        
+        const submission = await indexingStorage.createIndexingSubmission({
+          publishJobId: job.id,
+          url: url,
+          service: 'indexnow',
+          status: result.success ? 'success' : 'failed',
+          responseData: result.responseData || null,
+          errorMessage: result.errorMessage || null,
+        });
+        submissions.push(submission);
+      }
+
+      res.json({
+        success: true,
+        urlCount: urls.length,
+        submissions,
+      });
+    } catch (error: any) {
+      console.error('[Reindex] Error:', error);
+      res.status(500).json({ 
+        error: "Failed to reindex URLs", 
+        message: error.message 
+      });
     }
   });
 

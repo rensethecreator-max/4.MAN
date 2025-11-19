@@ -1,13 +1,15 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { Plus, FolderKanban, Rocket, Clock, CheckCircle2, AlertCircle, Pause } from "lucide-react";
+import { Plus, FolderKanban, Rocket, Clock, CheckCircle2, AlertCircle, Pause, RefreshCw } from "lucide-react";
 import type { Campaign } from "@shared/schema";
 import { CreateCampaignDialog } from "@/components/dialogs/create-campaign-dialog";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 
 const statusConfig = {
   pending: { icon: Clock, color: "bg-muted text-muted-foreground", label: "Pending" },
@@ -19,9 +21,38 @@ const statusConfig = {
 
 export default function Campaigns() {
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
+  const { toast } = useToast();
   
   const { data: campaigns, isLoading } = useQuery<Campaign[]>({
     queryKey: ["/api/campaigns"],
+  });
+
+  const reindexCampaignMutation = useMutation({
+    mutationFn: async (campaignId: string) => {
+      const res = await apiRequest('POST', `/api/campaigns/${campaignId}/reindex`);
+      const data = await res.json();
+      return data;
+    },
+    onSuccess: (data: any) => {
+      const message = data.success 
+        ? `Re-indexed ${data.urlCount} URL(s) successfully`
+        : `Partial failure: ${data.message || 'Some URLs failed'}`;
+      
+      toast({
+        title: data.success ? "Success" : "Warning",
+        description: message,
+        variant: data.success ? "default" : "destructive",
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/indexing/submissions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/campaigns"] });
+    },
+    onError: (error: any) => {
+      toast({
+        variant: "destructive",
+        title: "Re-index failed",
+        description: error.message || "Failed to re-index URLs",
+      });
+    },
   });
 
   const getProgressPercentage = (campaign: Campaign) => {
@@ -122,6 +153,29 @@ export default function Campaigns() {
                         Completed {new Date(campaign.completedAt).toLocaleDateString()}
                       </p>
                     )}
+                  </div>
+
+                  <div className="mt-4 pt-4 border-t border-card-border">
+                    <Button 
+                      variant="outline" 
+                      size="sm"
+                      className="w-full"
+                      onClick={() => reindexCampaignMutation.mutate(campaign.id)}
+                      disabled={reindexCampaignMutation.isPending}
+                      data-testid={`button-reindex-campaign-${campaign.id}`}
+                    >
+                      {reindexCampaignMutation.isPending ? (
+                        <>
+                          <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                          Re-indexing...
+                        </>
+                      ) : (
+                        <>
+                          <RefreshCw className="h-4 w-4 mr-2" />
+                          Re-index All URLs
+                        </>
+                      )}
+                    </Button>
                   </div>
                 </CardContent>
               </Card>

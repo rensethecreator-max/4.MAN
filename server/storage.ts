@@ -73,6 +73,10 @@ export interface IStorage {
   getPublishedContentByCampaign(campaignId: string): Promise<PublishedContent[]>;
   getPublishedContentByDomain(domainId: string): Promise<PublishedContent[]>;
   getAllPublishedContent(): Promise<PublishedContent[]>;
+
+  // Re-indexing
+  getSuccessfulPublishJobsForContent(contentItemId: string): Promise<PublishJob[]>;
+  getSuccessfulPublishJobsForCampaign(campaignId: string): Promise<PublishJob[]>;
 }
 
 /**
@@ -676,6 +680,48 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
         campaignName: r.campaignName,
         targetUrl: r.targetUrl,
       }));
+  }
+
+  // Re-indexing
+  async getSuccessfulPublishJobsForContent(contentItemId: string): Promise<PublishJob[]> {
+    return await db
+      .select()
+      .from(publishJobs)
+      .where(
+        and(
+          eq(publishJobs.contentItemId, contentItemId),
+          eq(publishJobs.status, "success"),
+          isNotNull(publishJobs.publishedUrl)
+        )
+      )
+      .orderBy(desc(publishJobs.completedAt));
+  }
+
+  async getSuccessfulPublishJobsForCampaign(campaignId: string): Promise<PublishJob[]> {
+    return await db
+      .select({
+        id: publishJobs.id,
+        contentItemId: publishJobs.contentItemId,
+        engineId: publishJobs.engineId,
+        domainId: publishJobs.domainId,
+        status: publishJobs.status,
+        publishedUrl: publishJobs.publishedUrl,
+        errorMessage: publishJobs.errorMessage,
+        retryCount: publishJobs.retryCount,
+        createdAt: publishJobs.createdAt,
+        startedAt: publishJobs.startedAt,
+        completedAt: publishJobs.completedAt,
+      })
+      .from(publishJobs)
+      .innerJoin(contentItems, eq(publishJobs.contentItemId, contentItems.id))
+      .where(
+        and(
+          eq(contentItems.campaignId, campaignId),
+          eq(publishJobs.status, "success"),
+          isNotNull(publishJobs.publishedUrl)
+        )
+      )
+      .orderBy(desc(publishJobs.completedAt));
   }
 }
 

@@ -1,18 +1,22 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Plus, FileText, Search } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Plus, FileText, Search, RefreshCw } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ContentItem, Campaign } from "@shared/schema";
 import { AddContentDialog } from "@/components/dialogs/add-content-dialog";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 
 export default function ContentItems() {
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const { toast } = useToast();
   
   const { data: contentItems, isLoading: contentLoading } = useQuery<ContentItem[]>({
     queryKey: ["/api/content-items"],
@@ -20,6 +24,34 @@ export default function ContentItems() {
 
   const { data: campaigns } = useQuery<Campaign[]>({
     queryKey: ["/api/campaigns"],
+  });
+
+  const reindexMutation = useMutation({
+    mutationFn: async (contentItemId: string) => {
+      const res = await apiRequest('POST', `/api/content/${contentItemId}/reindex`);
+      const data = await res.json();
+      return data;
+    },
+    onSuccess: (data: any) => {
+      const message = data.success 
+        ? `Re-indexed ${data.urlCount} URL(s) successfully`
+        : `Partial failure: ${data.message || 'Some URLs failed'}`;
+      
+      toast({
+        title: data.success ? "Success" : "Warning",
+        description: message,
+        variant: data.success ? "default" : "destructive",
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/indexing/submissions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/content-items"] });
+    },
+    onError: (error: any) => {
+      toast({
+        variant: "destructive",
+        title: "Re-index failed",
+        description: error.message || "Failed to re-index URLs",
+      });
+    },
   });
 
   const getCampaignForContent = (campaignId: string) => {
@@ -133,9 +165,29 @@ export default function ContentItems() {
                         {new Date(item.createdAt).toLocaleDateString()}
                       </TableCell>
                       <TableCell className="text-right">
-                        <Button variant="ghost" size="sm" data-testid={`button-view-${item.id}`}>
-                          View
-                        </Button>
+                        <div className="flex items-center justify-end gap-2">
+                          <Button variant="ghost" size="sm" data-testid={`button-view-${item.id}`}>
+                            View
+                          </Button>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button 
+                                variant="ghost" 
+                                size="sm"
+                                onClick={() => reindexMutation.mutate(item.id)}
+                                disabled={reindexMutation.isPending}
+                                data-testid={`button-reindex-${item.id}`}
+                              >
+                                {reindexMutation.isPending ? (
+                                  <RefreshCw className="h-4 w-4 animate-spin" />
+                                ) : (
+                                  <RefreshCw className="h-4 w-4" />
+                                )}
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>Re-index to search engines</TooltipContent>
+                          </Tooltip>
+                        </div>
                       </TableCell>
                     </TableRow>
                   );
