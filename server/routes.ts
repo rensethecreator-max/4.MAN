@@ -59,7 +59,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== ENGINES =====
-  app.get("/api/engines", async (req, res) => {
+  app.get("/api/engines", isAuthenticated, async (req, res) => {
     try {
       const engines = await storage.getAllEngines();
       res.json(engines);
@@ -68,7 +68,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/engines/:id", async (req, res) => {
+  app.get("/api/engines/:id", isAuthenticated, async (req, res) => {
     try {
       const engine = await storage.getEngine(req.params.id);
       if (!engine) {
@@ -80,7 +80,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/engines", async (req, res) => {
+  app.post("/api/engines", isAuthenticated, async (req, res) => {
     try {
       const data = insertEngineSchema.parse(req.body);
       const engine = await storage.createEngine(data);
@@ -90,7 +90,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/engines/:id", async (req, res) => {
+  app.patch("/api/engines/:id", isAuthenticated, async (req, res) => {
     try {
       const data = insertEngineSchema.partial().parse(req.body);
       const engine = await storage.updateEngine(req.params.id, data);
@@ -103,7 +103,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/engines/:id/clone", async (req, res) => {
+  app.post("/api/engines/:id/clone", isAuthenticated, async (req, res) => {
     try {
       const sourceEngine = await storage.getEngine(req.params.id);
       if (!sourceEngine) {
@@ -131,7 +131,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/engines/bulk-import", async (req, res) => {
+  app.post("/api/engines/bulk-import", isAuthenticated, async (req, res) => {
     try {
       // Validate request body is an array
       const bulkImportSchema = z.array(z.object({
@@ -219,7 +219,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/engines/bulk-update", async (req, res) => {
+  app.post("/api/engines/bulk-update", isAuthenticated, async (req, res) => {
     try {
       const bulkUpdateSchema = z.object({
         ids: z.array(z.string()),
@@ -241,7 +241,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/engines/bulk-delete", async (req, res) => {
+  app.post("/api/engines/bulk-delete", isAuthenticated, async (req, res) => {
     try {
       const bulkDeleteSchema = z.object({
         ids: z.array(z.string()),
@@ -261,7 +261,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== RISK SCORING - ENGINES =====
-  app.get("/api/engines/:id/risk-score", async (req, res) => {
+  app.get("/api/engines/:id/risk-score", isAuthenticated, async (req, res) => {
     try {
       const engine = await storage.getEngine(req.params.id);
       if (!engine) {
@@ -273,7 +273,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/engines/:id/recalculate-risk", async (req, res) => {
+  app.post("/api/engines/:id/recalculate-risk", isAuthenticated, async (req, res) => {
     try {
       const engine = await storage.getEngine(req.params.id);
       if (!engine) {
@@ -290,7 +290,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== DOMAINS =====
-  app.get("/api/domains", async (req, res) => {
+  app.get("/api/domains", isAuthenticated, async (req, res) => {
     try {
       const domains = await storage.getAllDomains();
       res.json(domains);
@@ -299,7 +299,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/domains/:id", async (req, res) => {
+  app.get("/api/domains/:id", isAuthenticated, async (req, res) => {
     try {
       const domain = await storage.getDomain(req.params.id);
       if (!domain) {
@@ -311,7 +311,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/domains", async (req, res) => {
+  app.post("/api/domains", isAuthenticated, async (req, res) => {
     try {
       const data = insertDomainSchema.parse(req.body);
       const domain = await storage.createDomain(data);
@@ -321,7 +321,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/domains/:id", async (req, res) => {
+  app.patch("/api/domains/:id", isAuthenticated, async (req, res) => {
     try {
       const data = insertDomainSchema.partial().parse(req.body);
       const domain = await storage.updateDomain(req.params.id, data);
@@ -334,7 +334,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/domains/bulk-assign", async (req, res) => {
+  app.post("/api/domains/bulk-assign", isAuthenticated, async (req, res) => {
     try {
       const bulkAssignSchema = z.object({
         domains: z.array(z.string().min(1)),
@@ -384,7 +384,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/domains/bulk-update", async (req, res) => {
+  app.post("/api/domains/bulk-update", isAuthenticated, async (req, res) => {
     try {
       const bulkUpdateSchema = z.object({
         ids: z.array(z.string()),
@@ -407,7 +407,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/domains/bulk-delete", async (req, res) => {
+  app.post("/api/domains/bulk-delete", isAuthenticated, async (req, res) => {
     try {
       const bulkDeleteSchema = z.object({
         ids: z.array(z.string()),
@@ -427,7 +427,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== RISK SCORING - DOMAINS =====
-  app.get("/api/domains/:id/risk-score", async (req, res) => {
+  app.get("/api/domains/:id/risk-score", isAuthenticated, async (req, res) => {
     try {
       const domain = await storage.getDomain(req.params.id);
       if (!domain) {
@@ -439,7 +439,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/domains/:id/recalculate-risk", async (req, res) => {
+  app.post("/api/domains/:id/recalculate-risk", isAuthenticated, async (req, res) => {
     try {
       const domain = await storage.getDomain(req.params.id);
       if (!domain) {
@@ -456,7 +456,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== RISK SCORING - ANALYTICS =====
-  app.post("/api/analytics/recalculate-all-risk", async (req, res) => {
+  app.post("/api/analytics/recalculate-all-risk", isAuthenticated, async (req, res) => {
     try {
       const engines = await storage.getAllEngines();
       const domains = await storage.getAllDomains();
@@ -487,7 +487,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== CAMPAIGNS =====
-  app.get("/api/campaigns", async (req, res) => {
+  app.get("/api/campaigns", isAuthenticated, async (req, res) => {
     try {
       const campaigns = await storage.getAllCampaigns();
       res.json(campaigns);
@@ -496,7 +496,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/campaigns/:id", async (req, res) => {
+  app.get("/api/campaigns/:id", isAuthenticated, async (req, res) => {
     try {
       const campaign = await storage.getCampaign(req.params.id);
       if (!campaign) {
@@ -508,7 +508,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/campaigns", async (req, res) => {
+  app.post("/api/campaigns", isAuthenticated, async (req, res) => {
     try {
       const data = insertCampaignSchema.parse(req.body);
       const campaign = await storage.createCampaign(data);
@@ -518,7 +518,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/campaigns/:id", async (req, res) => {
+  app.patch("/api/campaigns/:id", isAuthenticated, async (req, res) => {
     try {
       const data = insertCampaignSchema.partial().parse(req.body);
       const campaign = await storage.updateCampaign(req.params.id, data);
@@ -531,7 +531,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/campaigns/:id/reindex", async (req, res) => {
+  app.post("/api/campaigns/:id/reindex", isAuthenticated, async (req, res) => {
     try {
       const campaignId = req.params.id;
       
@@ -638,7 +638,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== CONTENT ITEMS =====
-  app.get("/api/content-items", async (req, res) => {
+  app.get("/api/content-items", isAuthenticated, async (req, res) => {
     try {
       const items = await storage.getAllContentItems();
       res.json(items);
@@ -647,7 +647,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/content-items/:id", async (req, res) => {
+  app.get("/api/content-items/:id", isAuthenticated, async (req, res) => {
     try {
       const item = await storage.getContentItem(req.params.id);
       if (!item) {
@@ -659,7 +659,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/content-items", async (req, res) => {
+  app.post("/api/content-items", isAuthenticated, async (req, res) => {
     try {
       const data = insertContentItemSchema.parse(req.body);
       const item = await storage.createContentItem(data);
@@ -669,7 +669,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/content/:id/reindex", async (req, res) => {
+  app.post("/api/content/:id/reindex", isAuthenticated, async (req, res) => {
     try {
       const contentItemId = req.params.id;
       
@@ -776,7 +776,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== SAFETY CHECKS =====
-  app.post("/api/content-items/:id/safety-check", async (req, res) => {
+  app.post("/api/content-items/:id/safety-check", isAuthenticated, async (req, res) => {
     try {
       const contentItem = await storage.getContentItem(req.params.id);
       if (!contentItem) {
@@ -813,7 +813,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/content-items/:id/safety-checks", async (req, res) => {
+  app.get("/api/content-items/:id/safety-checks", isAuthenticated, async (req, res) => {
     try {
       const checks = await storage.getSafetyChecksForContent(req.params.id);
       res.json(checks);
@@ -822,7 +822,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/campaigns/:id/safety-check", async (req, res) => {
+  app.post("/api/campaigns/:id/safety-check", isAuthenticated, async (req, res) => {
     try {
       const campaign = await storage.getCampaign(req.params.id);
       if (!campaign) {
@@ -861,7 +861,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/safety-checks", async (req, res) => {
+  app.get("/api/safety-checks", isAuthenticated, async (req, res) => {
     try {
       const { severity, checkType, passed, limit } = req.query;
       const checks = await storage.getAllSafetyChecks({
@@ -877,7 +877,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== PUBLISHING PATTERNS =====
-  app.get("/api/engines/:id/patterns", async (req, res) => {
+  app.get("/api/engines/:id/patterns", isAuthenticated, async (req, res) => {
     try {
       const patterns = await storage.getPatternsByEngine(req.params.id);
       res.json(patterns);
@@ -886,7 +886,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/campaigns/:id/patterns", async (req, res) => {
+  app.get("/api/campaigns/:id/patterns", isAuthenticated, async (req, res) => {
     try {
       const patterns = await storage.getPatternsByCampaign(req.params.id);
       res.json(patterns);
@@ -895,7 +895,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/analytics/anomalous-patterns", async (req, res) => {
+  app.get("/api/analytics/anomalous-patterns", isAuthenticated, async (req, res) => {
     try {
       const threshold = parseInt(req.query.threshold as string) || 30;
       const patterns = await storage.getAnomalousPatterns(threshold);
@@ -905,7 +905,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/patterns", async (req, res) => {
+  app.get("/api/patterns", isAuthenticated, async (req, res) => {
     try {
       const { timeWindow, patternType, limit } = req.query;
       const patterns = await storage.getAllPatterns({
@@ -919,7 +919,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/analytics/analyze-patterns", async (req, res) => {
+  app.post("/api/analytics/analyze-patterns", isAuthenticated, async (req, res) => {
     try {
       const { analyzePublishingPattern, getTimeWindowBoundaries } = await import("./analytics/pattern-analyzer");
       const analysisSchema = z.object({
@@ -967,7 +967,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== PUBLISH JOBS =====
-  app.get("/api/publish-jobs", async (req, res) => {
+  app.get("/api/publish-jobs", isAuthenticated, async (req, res) => {
     try {
       const jobs = await storage.getAllPublishJobs();
       res.json(jobs);
@@ -976,7 +976,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/publish-jobs/recent", async (req, res) => {
+  app.get("/api/publish-jobs/recent", isAuthenticated, async (req, res) => {
     try {
       const limit = parseInt(req.query.limit as string) || 10;
       const jobs = await storage.getRecentPublishJobs(limit);
@@ -986,7 +986,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/publish-jobs/:id", async (req, res) => {
+  app.get("/api/publish-jobs/:id", isAuthenticated, async (req, res) => {
     try {
       const job = await storage.getPublishJob(req.params.id);
       if (!job) {
@@ -998,7 +998,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/publish-jobs", async (req, res) => {
+  app.post("/api/publish-jobs", isAuthenticated, async (req, res) => {
     try {
       const data = insertPublishJobSchema.parse(req.body);
       const job = await storage.createPublishJob(data);
@@ -1008,7 +1008,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch("/api/publish-jobs/:id", async (req, res) => {
+  app.patch("/api/publish-jobs/:id", isAuthenticated, async (req, res) => {
     try {
       const data = insertPublishJobSchema.partial().parse(req.body);
       const job = await storage.updatePublishJob(req.params.id, data);
@@ -1022,7 +1022,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Enqueue a single job
-  app.post("/api/publish-jobs/:id/enqueue", async (req, res) => {
+  app.post("/api/publish-jobs/:id/enqueue", isAuthenticated, async (req, res) => {
     try {
       const jobId = req.params.id;
       const job = await storage.getPublishJob(jobId);
@@ -1052,7 +1052,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Manual processing endpoint - always processes directly, never enqueues
-  app.post("/api/publish-jobs/:id/process", async (req, res) => {
+  app.post("/api/publish-jobs/:id/process", isAuthenticated, async (req, res) => {
     try {
       const jobId = req.params.id;
       const job = await storage.getPublishJob(jobId);
@@ -1070,7 +1070,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // ===== RSS PINGS =====
   // Manually trigger RSS ping for a successful publish job
-  app.post("/api/publish-jobs/:id/ping-rss", async (req, res) => {
+  app.post("/api/publish-jobs/:id/ping-rss", isAuthenticated, async (req, res) => {
     try {
       const jobId = req.params.id;
       const job = await storage.getPublishJob(jobId);
@@ -1129,7 +1129,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get RSS ping history for a specific job
-  app.get("/api/publish-jobs/:id/rss-pings", async (req, res) => {
+  app.get("/api/publish-jobs/:id/rss-pings", isAuthenticated, async (req, res) => {
     try {
       const pings = await storage.getRssPingsForJob(req.params.id);
       res.json(pings);
@@ -1139,7 +1139,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get all RSS pings with optional filters
-  app.get("/api/rss-pings", async (req, res) => {
+  app.get("/api/rss-pings", isAuthenticated, async (req, res) => {
     try {
       const { service, status, limit } = req.query;
       const pings = await storage.getAllRssPings({
@@ -1155,7 +1155,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // ===== QUEUE MANAGEMENT =====
   // Publish all content items in a campaign
-  app.post("/api/campaigns/:id/publish", async (req, res) => {
+  app.post("/api/campaigns/:id/publish", isAuthenticated, async (req, res) => {
     try {
       const campaignId = req.params.id;
       const campaign = await storage.getCampaign(campaignId);
@@ -1217,7 +1217,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get queue statistics
-  app.get("/api/queue/stats", async (req, res) => {
+  app.get("/api/queue/stats", isAuthenticated, async (req, res) => {
     try {
       const stats = await getQueueStats();
       res.json(stats);
@@ -1227,7 +1227,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Pause queue
-  app.post("/api/queue/pause", async (req, res) => {
+  app.post("/api/queue/pause", isAuthenticated, async (req, res) => {
     try {
       const queueEnabled = await isQueueEnabled();
       if (!queueEnabled) {
@@ -1241,7 +1241,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Resume queue
-  app.post("/api/queue/resume", async (req, res) => {
+  app.post("/api/queue/resume", isAuthenticated, async (req, res) => {
     try {
       const queueEnabled = await isQueueEnabled();
       if (!queueEnabled) {
@@ -1255,7 +1255,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== DASHBOARD STATS =====
-  app.get("/api/stats", async (req, res) => {
+  app.get("/api/stats", isAuthenticated, async (req, res) => {
     try {
       const stats = await storage.getDashboardStats();
       res.json(stats);
@@ -1586,7 +1586,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ===== INDEXING =====
   
   // Manual indexing - single URL
-  app.post("/api/indexing/submit", async (req, res) => {
+  app.post("/api/indexing/submit", isAuthenticated, async (req, res) => {
     try {
       const schema = z.object({
         url: z.string().url(),
@@ -1650,7 +1650,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Manual indexing - bulk URLs
-  app.post("/api/indexing/bulk-submit", async (req, res) => {
+  app.post("/api/indexing/bulk-submit", isAuthenticated, async (req, res) => {
     try {
       const schema = z.object({
         urls: z.array(z.string().url()).min(1),
@@ -1741,7 +1741,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Campaign bulk indexing
-  app.post("/api/campaigns/:id/index", async (req, res) => {
+  app.post("/api/campaigns/:id/index", isAuthenticated, async (req, res) => {
     try {
       const campaignId = req.params.id;
       const schema = z.object({
@@ -1834,7 +1834,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get all indexing submissions with optional filters
-  app.get("/api/indexing/submissions", async (req, res) => {
+  app.get("/api/indexing/submissions", isAuthenticated, async (req, res) => {
     try {
       const filters: any = {};
       
@@ -1862,7 +1862,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get single indexing submission by ID
-  app.get("/api/indexing/submissions/:id", async (req, res) => {
+  app.get("/api/indexing/submissions/:id", isAuthenticated, async (req, res) => {
     try {
       const submission = await indexingStorage.getIndexingSubmission(req.params.id);
       
@@ -1877,7 +1877,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get indexing statistics
-  app.get("/api/indexing/stats", async (req, res) => {
+  app.get("/api/indexing/stats", isAuthenticated, async (req, res) => {
     try {
       const stats = await indexingStorage.getIndexingStats();
       res.json(stats);
@@ -1887,7 +1887,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get indexing configuration
-  app.get("/api/indexing/config", async (req, res) => {
+  app.get("/api/indexing/config", isAuthenticated, async (req, res) => {
     try {
       const config = await storage.getIndexingConfig();
       res.json(config);
@@ -1897,7 +1897,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Update indexing configuration
-  app.put("/api/indexing/config", async (req, res) => {
+  app.put("/api/indexing/config", isAuthenticated, async (req, res) => {
     try {
       const data = insertIndexingConfigSchema.partial().parse(req.body);
       const config = await storage.updateIndexingConfig(data);
@@ -1908,7 +1908,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get indexing queue status
-  app.get("/api/indexing/queue-status", async (req, res) => {
+  app.get("/api/indexing/queue-status", isAuthenticated, async (req, res) => {
     try {
       const stats = await indexingQueue.getQueueStats();
       res.json(stats);
@@ -1918,7 +1918,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Manually trigger queue processing
-  app.post("/api/indexing/process-queue", async (req, res) => {
+  app.post("/api/indexing/process-queue", isAuthenticated, async (req, res) => {
     try {
       const result = await indexingQueue.processAllWithDelay();
       res.json({
@@ -1931,7 +1931,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Clear indexing queue (admin function)
-  app.delete("/api/indexing/queue", async (req, res) => {
+  app.delete("/api/indexing/queue", isAuthenticated, async (req, res) => {
     try {
       const count = await indexingQueue.clearQueue();
       res.json({
@@ -1944,7 +1944,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== ANALYTICS =====
-  app.get("/api/analytics/fleet-health", async (req, res) => {
+  app.get("/api/analytics/fleet-health", isAuthenticated, async (req, res) => {
     try {
       const metrics = await storage.getFleetHealthMetrics();
       res.json(metrics);
@@ -1955,7 +1955,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // ===== SUPPORT CHAT API =====
   // Create a new support conversation
-  app.post("/api/support/conversations", async (req, res) => {
+  app.post("/api/support/conversations", isAuthenticated, async (req, res) => {
     try {
       const sessionId = crypto.randomUUID();
       const conversation = await storage.createSupportConversation({
@@ -1971,7 +1971,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get conversation messages
-  app.get("/api/support/conversations/:id/messages", async (req, res) => {
+  app.get("/api/support/conversations/:id/messages", isAuthenticated, async (req, res) => {
     try {
       const { id } = req.params;
       const messages = await storage.getConversationMessages(parseInt(id));
@@ -1982,7 +1982,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Send a message to the AI Support Agent
-  app.post("/api/support/conversations/:id/messages", async (req, res) => {
+  app.post("/api/support/conversations/:id/messages", isAuthenticated, async (req, res) => {
     try {
       const { id } = req.params;
       const { content } = req.body;
@@ -2083,7 +2083,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== COPILOT API =====
-  app.get("/api/copilot/campaigns/:id/analyze", async (req, res) => {
+  app.get("/api/copilot/campaigns/:id/analyze", isAuthenticated, async (req, res) => {
     try {
       const { id } = req.params;
       
@@ -2101,7 +2101,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/copilot/campaigns/:id/history", async (req, res) => {
+  app.get("/api/copilot/campaigns/:id/history", isAuthenticated, async (req, res) => {
     try {
       const { id } = req.params;
       const analyses = await storage.getCopilotAnalysesForCampaign(id);
@@ -2113,7 +2113,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ===== DIAGNOSTICS API =====
-  app.get("/api/diagnostics/scan", async (req, res) => {
+  app.get("/api/diagnostics/scan", isAuthenticated, async (req, res) => {
     try {
       const issues = await detectIssues();
       
@@ -2146,7 +2146,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/diagnostics/issues/:id/repair", async (req, res) => {
+  app.post("/api/diagnostics/issues/:id/repair", isAuthenticated, async (req, res) => {
     try {
       const { id } = req.params;
       const issue = await storage.getDiagnosticIssue(parseInt(id));
@@ -2184,7 +2184,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/diagnostics/issues", async (req, res) => {
+  app.get("/api/diagnostics/issues", isAuthenticated, async (req, res) => {
     try {
       const { severity, status } = req.query;
       const issues = await storage.getDiagnosticIssues({
@@ -2198,7 +2198,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/diagnostics/issues/:id", async (req, res) => {
+  app.get("/api/diagnostics/issues/:id", isAuthenticated, async (req, res) => {
     try {
       const { id } = req.params;
       const issue = await storage.getDiagnosticIssue(parseInt(id));
@@ -2221,7 +2221,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/diagnostics/repairs", async (req, res) => {
+  app.get("/api/diagnostics/repairs", isAuthenticated, async (req, res) => {
     try {
       const limit = parseInt(req.query.limit as string) || 50;
       const repairs = await storage.getRecentRepairActions(limit);

@@ -7,6 +7,8 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
 import FloatingChat from "@/components/floating-chat";
+import { useAuth } from "@/hooks/useAuth";
+import Landing from "@/pages/landing";
 import Dashboard from "@/pages/dashboard";
 import Engines from "@/pages/engines";
 import Domains from "@/pages/domains";
@@ -23,52 +25,75 @@ import Diagnostics from "@/pages/diagnostics";
 import NotFound from "@/pages/not-found";
 
 function Router() {
-  return (
-    <Switch>
-      <Route path="/" component={Dashboard} />
-      <Route path="/engines" component={Engines} />
-      <Route path="/domains" component={Domains} />
-      <Route path="/campaigns" component={Campaigns} />
-      <Route path="/content" component={ContentItems} />
-      <Route path="/jobs" component={Jobs} />
-      <Route path="/indexing" component={Indexing} />
-      <Route path="/rss-pings" component={RssPings} />
-      <Route path="/fleet-health" component={FleetHealth} />
-      <Route path="/safety-checks" component={SafetyChecks} />
-      <Route path="/patterns" component={Patterns} />
-      <Route path="/diagnostics" component={Diagnostics} />
-      <Route path="/support-hub" component={SupportHub} />
-      <Route component={NotFound} />
-    </Switch>
-  );
-}
-
-function App() {
+  const { isAuthenticated, isLoading } = useAuth();
+  
   const sidebarStyle = {
     "--sidebar-width": "16rem",
     "--sidebar-width-icon": "3rem",
   };
 
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-background" data-testid="loading-state">
+        <div className="text-center">
+          <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full mx-auto mb-4"></div>
+          <span className="text-muted-foreground">Loading...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <Switch>
+        <Route path="/" component={Landing} />
+        <Route component={NotFound} />
+      </Switch>
+    );
+  }
+
+  // Only render dashboard layout when authenticated
+  return (
+    <SidebarProvider style={sidebarStyle as React.CSSProperties}>
+      <div className="flex h-screen w-full">
+        <AppSidebar />
+        <div className="flex flex-col flex-1 overflow-hidden">
+          <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-background">
+            <SidebarTrigger data-testid="button-sidebar-toggle" />
+          </header>
+          <main className="flex-1 overflow-y-auto">
+            <div className="max-w-7xl mx-auto px-8 py-8">
+              <Switch>
+                <Route path="/" component={Dashboard} />
+                <Route path="/engines" component={Engines} />
+                <Route path="/domains" component={Domains} />
+                <Route path="/campaigns" component={Campaigns} />
+                <Route path="/content" component={ContentItems} />
+                <Route path="/jobs" component={Jobs} />
+                <Route path="/indexing" component={Indexing} />
+                <Route path="/rss-pings" component={RssPings} />
+                <Route path="/fleet-health" component={FleetHealth} />
+                <Route path="/safety-checks" component={SafetyChecks} />
+                <Route path="/patterns" component={Patterns} />
+                <Route path="/diagnostics" component={Diagnostics} />
+                <Route path="/support-hub" component={SupportHub} />
+                <Route component={NotFound} />
+              </Switch>
+            </div>
+          </main>
+        </div>
+      </div>
+      <FloatingChat />
+    </SidebarProvider>
+  );
+}
+
+function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="light">
         <TooltipProvider>
-          <SidebarProvider style={sidebarStyle as React.CSSProperties}>
-            <div className="flex h-screen w-full">
-              <AppSidebar />
-              <div className="flex flex-col flex-1 overflow-hidden">
-                <header className="flex items-center justify-between px-6 py-4 border-b border-border bg-background">
-                  <SidebarTrigger data-testid="button-sidebar-toggle" />
-                </header>
-                <main className="flex-1 overflow-y-auto">
-                  <div className="max-w-7xl mx-auto px-8 py-8">
-                    <Router />
-                  </div>
-                </main>
-              </div>
-            </div>
-          </SidebarProvider>
-          <FloatingChat />
+          <Router />
           <Toaster />
         </TooltipProvider>
       </ThemeProvider>
