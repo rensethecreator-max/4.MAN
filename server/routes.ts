@@ -3,6 +3,8 @@ import { createServer, type Server } from "http";
 import { storage, indexingStorage } from "./storage";
 import { processPublishJob } from "./job-processor";
 import { setupAuth, isAuthenticated } from "./replitAuth";
+import { requireApiKey, generateApiKey, getKeyPrefix } from "./apiKeyAuth";
+import crypto from "crypto";
 import { 
   insertEngineSchema, 
   insertDomainSchema, 
@@ -15,6 +17,7 @@ import {
   insertRssPingSchema,
   insertSupportConversationSchema,
   insertSupportMessageSchema,
+  API_KEY_SCOPES,
   type EngineType,
   type RssPingService,
   RSS_PING_SERVICES,
@@ -42,6 +45,15 @@ import { interpretIssue } from "./diagnostics/interpreter";
 import { repair } from "./diagnostics/repair";
 import { z } from "zod";
 
+// Dedicated request validation schema (not for database insert)
+const createApiKeyRequestSchema = z.object({
+  name: z.string().trim().min(1, "Name is required and cannot be empty"),
+  scope: z.enum(API_KEY_SCOPES).default("full"),
+  expiresAt: z.string().nullable().optional().transform(val => 
+    val && val.trim() ? val : null
+  ),
+});
+
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication
   await setupAuth(app);
@@ -55,6 +67,64 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error fetching user:", error);
       res.status(500).json({ message: "Failed to fetch user" });
+    }
+  });
+
+  // ===== API KEY MANAGEMENT =====
+  app.get("/api/api-keys", isAuthenticated, async (req, res) => {
+    try {
+      const keys = await storage.getApiKeys();
+      res.json(keys);
+    } catch (error) {
+      console.error("Error fetching API keys:", error);
+      res.status(500).json({ error: "Failed to fetch API keys" });
+    }
+  });
+
+  app.post("/api/api-keys", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      
+      // Validate request input only
+      const validatedInput = createApiKeyRequestSchema.parse(req.body);
+
+      // Generate server-side fields
+      const apiKey = generateApiKey();
+      const keyHash = crypto.createHash("sha256").update(apiKey).digest("hex");
+      const keyPrefix = getKeyPrefix(apiKey);
+
+      // Create with all required fields
+      const newKey = await storage.createApiKey({
+        name: validatedInput.name,
+        keyHash,
+        keyPrefix,
+        scope: validatedInput.scope,
+        createdBy: userId,
+        expiresAt: validatedInput.expiresAt ? new Date(validatedInput.expiresAt) : null,
+      });
+
+      // Return the full key ONCE
+      res.json({
+        ...newKey,
+        key: apiKey,
+      });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: "Invalid input", details: error.errors });
+      }
+      console.error("Error creating API key:", error);
+      res.status(500).json({ error: "Failed to create API key" });
+    }
+  });
+
+  app.delete("/api/api-keys/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      await storage.revokeApiKey(req.params.id, userId);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error revoking API key:", error);
+      res.status(500).json({ error: "Failed to revoke API key" });
     }
   });
 

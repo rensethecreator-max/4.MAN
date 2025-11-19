@@ -108,6 +108,10 @@ export type SystemAlertEntityType = typeof SYSTEM_ALERT_ENTITY_TYPES[number];
 export const SYSTEM_ALERT_SOURCES = ["diagnostics", "copilot", "manual"] as const;
 export type SystemAlertSource = typeof SYSTEM_ALERT_SOURCES[number];
 
+// API Key Scopes
+export const API_KEY_SCOPES = ["full", "read-only"] as const;
+export type ApiKeyScope = typeof API_KEY_SCOPES[number];
+
 // Session storage table for Replit Auth
 export const sessions = pgTable(
   "sessions",
@@ -460,6 +464,25 @@ export const systemAlerts = pgTable("system_alerts", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+// API Keys Table
+export const apiKeys = pgTable("api_keys", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name").notNull(),
+  keyHash: varchar("key_hash").notNull().unique(),
+  keyPrefix: varchar("key_prefix").notNull(),
+  scope: varchar("scope").notNull().default("full"),
+  isActive: boolean("is_active").notNull().default(true),
+  lastUsedAt: timestamp("last_used_at"),
+  usageCount: integer("usage_count").notNull().default(0),
+  createdBy: varchar("created_by").notNull().references(() => users.id),
+  revokedAt: timestamp("revoked_at"),
+  revokedBy: varchar("revoked_by").references(() => users.id),
+  expiresAt: timestamp("expires_at"),
+  metadata: jsonb("metadata"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
 export const publishingPatternsRelations = relations(publishingPatterns, ({ one }) => ({
   engine: one(engines, {
     fields: [publishingPatterns.engineId],
@@ -684,6 +707,15 @@ export const insertSystemAlertSchema = createInsertSchema(systemAlerts).omit({
   entityType: z.enum(SYSTEM_ALERT_ENTITY_TYPES).optional(),
 });
 
+export const insertApiKeySchema = createInsertSchema(apiKeys).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+}).extend({
+  name: z.string().trim().min(1, "Name is required and cannot be empty"),
+  scope: z.enum(API_KEY_SCOPES).default("full"),
+});
+
 // TypeScript Types
 export type Engine = typeof engines.$inferSelect;
 export type InsertEngine = z.infer<typeof insertEngineSchema>;
@@ -738,6 +770,9 @@ export type InsertOnboardingProgress = z.infer<typeof insertOnboardingProgressSc
 
 export type SystemAlert = typeof systemAlerts.$inferSelect;
 export type InsertSystemAlert = z.infer<typeof insertSystemAlertSchema>;
+
+export type ApiKey = typeof apiKeys.$inferSelect;
+export type InsertApiKey = z.infer<typeof insertApiKeySchema>;
 
 // Stats Type for Dashboard
 export type DashboardStats = {

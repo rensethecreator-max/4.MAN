@@ -17,6 +17,7 @@ import {
   repairActions,
   systemAlerts,
   copilotAnalyses,
+  apiKeys,
   type User,
   type UpsertUser,
   type Engine, 
@@ -53,6 +54,8 @@ import {
   type InsertSystemAlert,
   type CopilotAnalysis,
   type InsertCopilotAnalysis,
+  type ApiKey,
+  type InsertApiKey,
   type DashboardStats,
   type PublishedContent,
   type FleetHealthMetrics,
@@ -190,6 +193,13 @@ export interface IStorage {
   createCopilotAnalysis(data: InsertCopilotAnalysis): Promise<CopilotAnalysis>;
   getCopilotAnalysesForCampaign(campaignId: string): Promise<CopilotAnalysis[]>;
   getLatestCopilotAnalysis(campaignId: string): Promise<CopilotAnalysis | undefined>;
+
+  // API Key operations
+  createApiKey(data: InsertApiKey): Promise<ApiKey>;
+  getApiKeys(): Promise<ApiKey[]>;
+  getApiKeyByHash(keyHash: string): Promise<ApiKey | undefined>;
+  updateApiKeyUsage(id: string): Promise<void>;
+  revokeApiKey(id: string, revokedBy: string): Promise<void>;
 }
 
 /**
@@ -1649,6 +1659,41 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
       .orderBy(desc(copilotAnalyses.createdAt))
       .limit(1);
     return analysis || undefined;
+  }
+
+  // API Key operations
+  async createApiKey(data: InsertApiKey): Promise<ApiKey> {
+    const [apiKey] = await db.insert(apiKeys).values(data).returning();
+    return apiKey;
+  }
+
+  async getApiKeys(): Promise<ApiKey[]> {
+    return db.select().from(apiKeys).orderBy(desc(apiKeys.createdAt));
+  }
+
+  async getApiKeyByHash(keyHash: string): Promise<ApiKey | undefined> {
+    const [key] = await db.select().from(apiKeys)
+      .where(eq(apiKeys.keyHash, keyHash));
+    return key;
+  }
+
+  async updateApiKeyUsage(id: string): Promise<void> {
+    await db.update(apiKeys)
+      .set({
+        lastUsedAt: new Date(),
+        usageCount: sql`${apiKeys.usageCount} + 1`,
+      })
+      .where(eq(apiKeys.id, id));
+  }
+
+  async revokeApiKey(id: string, revokedBy: string): Promise<void> {
+    await db.update(apiKeys)
+      .set({
+        isActive: false,
+        revokedAt: new Date(),
+        revokedBy,
+      })
+      .where(eq(apiKeys.id, id));
   }
 }
 

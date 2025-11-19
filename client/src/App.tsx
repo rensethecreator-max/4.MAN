@@ -22,6 +22,7 @@ import SafetyChecks from "@/pages/safety-checks";
 import Patterns from "@/pages/patterns";
 import SupportHub from "@/pages/support-hub";
 import Diagnostics from "@/pages/diagnostics";
+import ApiKeys from "@/pages/api-keys";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -77,6 +78,7 @@ function Router() {
                 <Route path="/patterns" component={Patterns} />
                 <Route path="/diagnostics" component={Diagnostics} />
                 <Route path="/support-hub" component={SupportHub} />
+                <Route path="/api-keys" component={ApiKeys} />
                 <Route component={NotFound} />
               </Switch>
             </div>
