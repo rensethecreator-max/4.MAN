@@ -317,13 +317,21 @@ export async function publish(
       throw new Error("Telegraph access_token not configured in engine.authJson");
     }
 
+    // Safe fallbacks for optional fields
+    const safeTitle = content.title?.trim() 
+      || content.slug?.trim() 
+      || `Content ${content.id || Date.now()}`;
+    
+    const safeHtmlBody = content.htmlBody?.trim() 
+      || '<p><em>No content available</em></p>';
+
     // Convert HTML body to Telegraph Node format
-    const telegraphContent = htmlToTelegraphNodes(content.htmlBody);
+    const telegraphContent = htmlToTelegraphNodes(safeHtmlBody);
 
     // Prepare request payload
     const payload = {
       access_token: authJson.access_token,
-      title: content.title,
+      title: safeTitle,
       content: telegraphContent,
       author_name: authJson.author_name || undefined,
       author_url: authJson.author_url || undefined,
@@ -347,7 +355,7 @@ export async function publish(
     }
 
     const pageUrl = data.result.url;
-    console.log(`[Telegraph] Published: ${content.title} -> ${pageUrl}`);
+    console.log(`[Telegraph] Published: ${safeTitle} -> ${pageUrl}`);
 
     return {
       success: true,

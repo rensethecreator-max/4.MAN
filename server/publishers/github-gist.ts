@@ -46,18 +46,36 @@ export async function publish(
       throw new Error("GitHub token required in engine.authJson");
     }
 
-    // Determine filename (use slug or generate from title)
-    const filename = content.slug 
-      ? `${content.slug}.html`
-      : `${content.title.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')}.html`;
+    // Safe title with fallback
+    const safeTitle = content.title?.trim() 
+      || content.slug?.trim() 
+      || `Content ${content.id || Date.now()}`;
+
+    // Safe htmlBody with fallback
+    const safeHtmlBody = content.htmlBody?.trim() 
+      || '<p><em>No content available</em></p>';
+
+    // Determine filename (use slug or generate from safeTitle)
+    let filename: string;
+    if (content.slug?.trim()) {
+      filename = `${content.slug}.html`;
+    } else {
+      // Generate from safeTitle
+      const slug = safeTitle
+        .toLowerCase()
+        .replace(/\s+/g, '-')
+        .replace(/[^a-z0-9-]/g, '');
+      
+      filename = slug ? `${slug}.html` : `content-${content.id || Date.now()}.html`;
+    }
 
     // Prepare gist data
     const gistData = {
-      description: content.title,
+      description: safeTitle,
       public: authJson.public ?? false,
       files: {
         [filename]: {
-          content: content.htmlBody
+          content: safeHtmlBody
         }
       }
     };
@@ -83,7 +101,7 @@ export async function publish(
     const gistResponse = await response.json() as GitHubGistResponse;
     const gistUrl = gistResponse.html_url;
 
-    console.log(`[GitHub Gist] Published: ${content.title} -> ${gistUrl}`);
+    console.log(`[GitHub Gist] Published: ${safeTitle} -> ${gistUrl}`);
 
     return {
       success: true,

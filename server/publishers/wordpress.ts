@@ -52,20 +52,26 @@ export async function publish(
     // Clean up site URL (remove trailing slash)
     const siteUrl = authJson.siteUrl.replace(/\/$/, '');
     
+    // Safe fallbacks for optional fields
+    const safeTitle = content.title?.trim() 
+      || content.slug?.trim() 
+      || `Content ${content.id || Date.now()}`;
+    
+    const safeHtmlBody = content.htmlBody?.trim() 
+      || '<p><em>No content available</em></p>';
+    
     // Prepare WordPress post data
     const postData: any = {
-      title: content.title,
-      content: content.htmlBody,
+      title: safeTitle,
+      content: safeHtmlBody,
       status: 'publish', // or 'draft' if you prefer
     };
 
     // Add excerpt if available (use first paragraph or generate from content)
-    if (content.htmlBody) {
-      const plainText = content.htmlBody.replace(/<[^>]+>/g, '');
-      const excerpt = plainText.substring(0, 150).trim();
-      if (excerpt) {
-        postData.excerpt = excerpt;
-      }
+    const plainText = safeHtmlBody.replace(/<[^>]+>/g, '');
+    const excerpt = plainText.substring(0, 150).trim();
+    if (excerpt) {
+      postData.excerpt = excerpt;
     }
 
     // Handle categories and tags from metaJson
@@ -123,7 +129,7 @@ export async function publish(
     const wpResponse = responseData as WordPressResponse;
     const postUrl = wpResponse.link;
 
-    console.log(`[WordPress] Published: ${content.title} -> ${postUrl}`);
+    console.log(`[WordPress] Published: ${safeTitle} -> ${postUrl}`);
 
     return {
       success: true,

@@ -41,15 +41,24 @@ export async function publish(
       throw new Error("Pastebin api_dev_key required in engine.authJson");
     }
 
+    // Safe title with fallback
+    const safeTitle = content.title?.trim() 
+      || content.slug?.trim() 
+      || `Content ${content.id || Date.now()}`;
+
+    // Safe htmlBody with fallback
+    const safeHtmlBody = content.htmlBody?.trim() 
+      || '<p><em>No content available</em></p>';
+
     // Prepare form data
     const formData = new URLSearchParams({
       api_dev_key: authJson.api_dev_key,
       api_option: 'paste',
-      api_paste_code: content.htmlBody,
-      api_paste_name: content.title,
-      api_paste_format: 'html5', // HTML format
-      api_paste_private: String(authJson.paste_private ?? 1), // Default to unlisted
-      api_paste_expire_date: authJson.paste_expire ?? 'N', // Default to never expire
+      api_paste_code: safeHtmlBody,
+      api_paste_name: safeTitle,
+      api_paste_format: 'html5',
+      api_paste_private: String(authJson.paste_private ?? 1),
+      api_paste_expire_date: authJson.paste_expire ?? 'N',
     });
 
     // Call Pastebin API
@@ -63,15 +72,14 @@ export async function publish(
 
     const responseText = await response.text();
 
-    // Check for error (Pastebin returns error text starting with "Bad API request")
+    // Check for error
     if (responseText.startsWith('Bad API request') || !response.ok) {
       throw new Error(`Pastebin API error: ${responseText}`);
     }
 
-    // Response is the paste URL directly
     const pasteUrl = responseText.trim();
 
-    console.log(`[Pastebin] Published: ${content.title} -> ${pasteUrl}`);
+    console.log(`[Pastebin] Published: ${safeTitle} -> ${pasteUrl}`);
 
     return {
       success: true,
