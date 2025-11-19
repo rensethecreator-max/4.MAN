@@ -173,6 +173,7 @@ export interface IStorage {
   // Repair Actions
   createRepairAction(data: InsertRepairAction): Promise<RepairAction>;
   getRepairActionsForIssue(issueId: number): Promise<RepairAction[]>;
+  getRecentRepairActions(limit: number): Promise<RepairAction[]>;
 
   // System Alerts
   getSystemAlerts(filters?: { severity?: string; alertType?: string; acknowledged?: boolean; limit?: number }): Promise<SystemAlert[]>;
@@ -1555,6 +1556,14 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
       .from(repairActions)
       .where(eq(repairActions.issueId, issueId))
       .orderBy(desc(repairActions.executedAt));
+  }
+
+  async getRecentRepairActions(limit: number): Promise<RepairAction[]> {
+    return await db
+      .select()
+      .from(repairActions)
+      .orderBy(desc(repairActions.executedAt))
+      .limit(limit);
   }
 
   // System Alerts

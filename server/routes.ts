@@ -2205,6 +2205,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.get("/api/diagnostics/repairs", async (req, res) => {
+    try {
+      const limit = parseInt(req.query.limit as string) || 50;
+      const repairs = await storage.getRecentRepairActions(limit);
+      res.json(repairs);
+    } catch (error: any) {
+      console.error("Diagnostics repairs error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   const httpServer = createServer(app);
   return httpServer;
 }

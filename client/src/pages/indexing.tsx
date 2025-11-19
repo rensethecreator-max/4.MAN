@@ -69,10 +69,8 @@ export default function Indexing() {
   // Update config mutation
   const updateConfigMutation = useMutation({
     mutationFn: async (updates: Partial<IndexingConfig>) => {
-      return await apiRequest('/api/indexing/config', {
-        method: 'PUT',
-        body: JSON.stringify(updates),
-      });
+      const response = await apiRequest('PUT', '/api/indexing/config', updates);
+      return response.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/indexing/config'] });
@@ -93,9 +91,8 @@ export default function Indexing() {
   // Process queue mutation
   const processQueueMutation = useMutation({
     mutationFn: async () => {
-      return await apiRequest('/api/indexing/process-queue', {
-        method: 'POST',
-      });
+      const response = await apiRequest('POST', '/api/indexing/process-queue');
+      return response.json();
     },
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ['/api/indexing/queue-status'] });
@@ -117,9 +114,8 @@ export default function Indexing() {
   // Clear queue mutation
   const clearQueueMutation = useMutation({
     mutationFn: async () => {
-      return await apiRequest('/api/indexing/queue', {
-        method: 'DELETE',
-      });
+      const response = await apiRequest('DELETE', '/api/indexing/queue');
+      return response.json();
     },
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ['/api/indexing/queue-status'] });

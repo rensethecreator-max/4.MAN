@@ -73,11 +73,8 @@ export default function Jobs() {
   // Ping RSS mutation
   const pingRssMutation = useMutation({
     mutationFn: async (jobId: string) => {
-      return await apiRequest(`/api/publish-jobs/${jobId}/ping-rss`, {
-        method: "POST",
-        body: JSON.stringify({}),
-        headers: { "Content-Type": "application/json" },
-      });
+      const response = await apiRequest("POST", `/api/publish-jobs/${jobId}/ping-rss`);
+      return response.json();
     },
     onSuccess: (data, jobId) => {
       toast({
