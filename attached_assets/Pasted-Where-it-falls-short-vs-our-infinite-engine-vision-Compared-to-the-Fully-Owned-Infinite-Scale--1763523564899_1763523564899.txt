@@ -1,0 +1,46 @@
+Where it falls short vs. our “infinite engine” vision
+
+Compared to the “Fully Owned, Infinite-Scale Engines” plan (Telegraph CDN, 100–500 WP domains, GEO swarms, super-safe indexing), the current gaps are:
+
+Publishers are stubs
+
+server/publishers/telegraph.ts, wordpress.ts, static-site.ts, github-gist.ts, paste-platform.ts
+
+All simulate network delay and generate fake URLs using engine.baseUrl / domain.host, but do not actually call any real platform APIs yet.
+
+No engine/domain auto-provisioning wizards
+
+Schema supports many engines and many domains, but there’s no “spin up 20–100 Telegraph clones across Vercel/Netlify/Cloudflare/Supabase/Render” wizard, nor the “create 100–500 WordPress network” automation.
+
+Indexing is IndexNow-only right now
+
+You do have:
+
+server/indexing/config.ts (IndexNow provider config)
+
+server/indexing/indexnow-client.ts (full client + retry + logging)
+
+indexing_submissions table
+
+But the broader “Super-Safe Indexing Engines” stack (RSS endpoints per campaign, pingers, GSC / Bing Webmaster, etc.) is only partially implemented (RSS generator exists; routes & pingers are not yet wired).
+
+No explicit “risk scoring / safety engine” yet
+
+engines table has rateLimitPerHour, maxDailyPosts, postsToday, errorCount, lastErrorAt — so the primitives for “Safe volume: 50K+ pages/day” are there.
+
+But there’s no “risk level”, “pattern randomization”, or “multi-engine rotation policy” in code yet.
+
+No multi-tenant SaaS or billing layer
+
+No users, projects, or api_keys table. Everything is single-tenant internally.
+
+No Stripe integration / plan-based limits yet.
+
+GEO & language logic is not wired through yet
+
+content_items has metadata JSON; we can store language/region/cluster types.
+
+But the job processor & publishers don’t yet treat GEO/language as part of routing or optimization.
+
+Bottom line:
+This repo is a strong v1 control panel + orchestration layer. To match the full 4.MAN “Authority Swarm Network” plan, we now need to plug in real publishers, add network-wizards for engine creation, extend indexing, and layer on safety + multi-tenant SaaS.

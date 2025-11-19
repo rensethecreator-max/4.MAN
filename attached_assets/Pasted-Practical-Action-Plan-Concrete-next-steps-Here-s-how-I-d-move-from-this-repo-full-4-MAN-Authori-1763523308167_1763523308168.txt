@@ -1,0 +1,125 @@
+Practical Action Plan (Concrete next steps)
+
+Here’s how I’d move from this repo → full 4.MAN Authority Swarm Network, in four phases.
+
+Phase 1 – Turn Stubs into Real Engines
+
+Goal: Make the current pipelines actually publish live.
+
+Telegraph Publisher
+
+Implement real HTTP client in telegraph.ts:
+
+Use engine.authJson for access tokens.
+
+Map content.title + content.body to Telegraph format.
+
+Handle response & store live URL.
+
+Add fields to authJson schema (in docs/UI) for Telegraph credentials.
+
+WordPress Publisher
+
+Real WP REST integration:
+
+authJson fields: siteUrl, username, applicationPassword or token.
+
+POST /wp-json/wp/v2/posts.
+
+Use categories/tags from content.metadata if present.
+
+Static Site Publisher
+
+Implement a “static site bundle” strategy:
+
+Write markdown/HTML to a Git repo or object store.
+
+Trigger CI/CD (Netlify/Vercel/Cloudflare) via webhook.
+
+GitHub Gist & Paste Platform
+
+Use GitHub API for gists (good for dev backlinks).
+
+Pastebin or similar (if you want that style).
+
+Phase 2 – Engine Fleets & Infinite-Scale Setup
+
+Goal: Match “Telegraph CDN + WP network (100–500 domains).”
+
+Engine Fleet Model
+
+Add engine_group concept (table or metadata field on engines).
+
+Types:
+
+telegraph_cdn
+
+wordpress_network
+
+static_edge_cdn
+
+Provisioning Wizards (API + UI)
+
+Endpoint: POST /api/engine-fleets/telegraph:
+
+Accepts: number of engines, provider mix (Vercel/Netlify/etc.).
+
+Creates N engines with appropriate baseUrl + skeleton authJson.
+
+Endpoint: POST /api/engine-fleets/wordpress:
+
+For now, manual: accept list of site URLs and credentials; later, automate.
+
+Campaign Routing
+
+When creating publish jobs for a campaign:
+
+Option to target an engine fleet.
+
+Distribute jobs across engines in that fleet respecting rate limits.
+
+Phase 3 – Indexing & Safety System
+
+Goal: “Super-Safe Indexing Engines” + risk management.
+
+RSS Routes
+
+Add route: /feeds/campaign/:id.xml which:
+
+Queries published content for that campaign.
+
+Calls generateRSSFeed.
+
+Show feed URLs in the UI.
+
+Indexing Strategy Engine
+
+For each campaign, store:
+
+% of posts to send to IndexNow
+
+Which providers to use (bing/yandex).
+
+Whether to expose RSS for pingers.
+
+Risk & Health Scoring
+
+Add fields to engines:
+
+riskLevel (low/medium/high)
+
+healthScore (0–100)
+
+Compute based on:
+
+errorCount, recent failure rates.
+
+Post velocity vs limits.
+
+Engine Rotation Logic
+
+In job-processor, when selecting engine/domain:
+
+Skip high-risk engines.
+
+Rotate across fleet to keep patterns natural.
