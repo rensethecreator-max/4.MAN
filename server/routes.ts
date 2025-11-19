@@ -12,10 +12,15 @@ import {
   insertIndexingConfigSchema,
   insertSafetyCheckSchema,
   insertRssPingSchema,
+  insertSupportConversationSchema,
+  insertSupportMessageSchema,
   type EngineType,
   type RssPingService,
   RSS_PING_SERVICES,
 } from "@shared/schema";
+import { openai, AI_MODEL } from "./support/openai-client";
+import { SUPPORT_AGENT_SYSTEM_PROMPT } from "./support/system-prompt";
+import { supportTools, executeToolCall } from "./support/tools";
 import { 
   enqueueJob, 
   enqueueMultipleJobs, 
@@ -30,6 +35,10 @@ import { indexingConfig, validateProvider } from "./indexing/config";
 import { indexingQueue } from "./indexing/indexing-queue";
 import { validateContent, validateCampaign } from "./safety/content-validator";
 import { pingMultipleServices, constructFeedUrl, extractBlogInfo } from "./rss/pinger-client";
+import { analyzeCampaign } from "./copilot/analyze";
+import { detectIssues } from "./diagnostics/detector";
+import { interpretIssue } from "./diagnostics/interpreter";
+import { repair } from "./diagnostics/repair";
 import { z } from "zod";
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -764,7 +773,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         await storage.createSafetyCheck({
           contentItemId: contentItem.id,
           campaignId: contentItem.campaignId,
-          checkType: issue.type,
+          checkType: issue.type as any,
           severity: issue.severity,
           passed: false,
           details: JSON.stringify({ message: issue.message, ...issue.details }),
@@ -811,7 +820,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           await storage.createSafetyCheck({
             contentItemId: contentResult.contentId,
             campaignId: req.params.id,
-            checkType: issue.type,
+            checkType: issue.type as any,
             severity: issue.severity,
             passed: false,
             details: JSON.stringify({ message: issue.message, ...issue.details }),
@@ -1924,6 +1933,274 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const metrics = await storage.getFleetHealthMetrics();
       res.json(metrics);
     } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== SUPPORT CHAT API =====
+  // Create a new support conversation
+  app.post("/api/support/conversations", async (req, res) => {
+    try {
+      const sessionId = crypto.randomUUID();
+      const conversation = await storage.createSupportConversation({
+        sessionId,
+        status: "active",
+        priority: "normal",
+        escalated: false,
+      });
+      res.json(conversation);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Get conversation messages
+  app.get("/api/support/conversations/:id/messages", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const messages = await storage.getConversationMessages(parseInt(id));
+      res.json(messages);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Send a message to the AI Support Agent
+  app.post("/api/support/conversations/:id/messages", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { content } = req.body;
+
+      if (!content || typeof content !== 'string') {
+        return res.status(400).json({ message: "Message content is required" });
+      }
+
+      // Save user message
+      await storage.createSupportMessage({
+        conversationId: parseInt(id),
+        role: "user",
+        content,
+      });
+
+      // Get conversation history
+      const messages = await storage.getConversationMessages(parseInt(id));
+
+      // Call OpenAI
+      const response = await openai.chat.completions.create({
+        model: AI_MODEL,
+        messages: [
+          { role: "system", content: SUPPORT_AGENT_SYSTEM_PROMPT },
+          ...messages.map(m => ({ 
+            role: m.role as "user" | "assistant" | "system", 
+            content: m.content 
+          })),
+        ],
+        tools: supportTools,
+      });
+
+      const choice = response.choices[0];
+      
+      // Handle tool calls if present
+      if (choice.message.tool_calls) {
+        const toolResults: any[] = [];
+        
+        for (const toolCall of choice.message.tool_calls) {
+          if (toolCall.type === 'function') {
+            const result = await executeToolCall(
+              toolCall.function.name,
+              JSON.parse(toolCall.function.arguments)
+            );
+            toolResults.push(result);
+          }
+        }
+
+        // Save assistant message with tool calls
+        await storage.createSupportMessage({
+          conversationId: parseInt(id),
+          role: "assistant",
+          content: choice.message.content || "",
+          toolCalls: choice.message.tool_calls as any,
+          toolResults: toolResults as any,
+        });
+
+        // Continue conversation with tool results
+        const finalResponse = await openai.chat.completions.create({
+          model: AI_MODEL,
+          messages: [
+            { role: "system", content: SUPPORT_AGENT_SYSTEM_PROMPT },
+            ...messages.map(m => ({ 
+              role: m.role as "user" | "assistant" | "system", 
+              content: m.content 
+            })),
+            choice.message as any,
+            ...choice.message.tool_calls
+              .filter(tc => tc.type === 'function')
+              .map((tc, i) => ({
+                role: "tool" as const,
+                tool_call_id: tc.id,
+                content: JSON.stringify(toolResults[i]),
+              })),
+          ],
+        });
+
+        const finalMessage = await storage.createSupportMessage({
+          conversationId: parseInt(id),
+          role: "assistant",
+          content: finalResponse.choices[0].message.content || "",
+        });
+
+        res.json(finalMessage);
+      } else {
+        // No tool calls, just save assistant response
+        const assistantMessage = await storage.createSupportMessage({
+          conversationId: parseInt(id),
+          role: "assistant",
+          content: choice.message.content || "",
+        });
+
+        res.json(assistantMessage);
+      }
+    } catch (error: any) {
+      console.error("Support chat error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== COPILOT API =====
+  app.get("/api/copilot/campaigns/:id/analyze", async (req, res) => {
+    try {
+      const { id } = req.params;
+      
+      const cached = await storage.getLatestCopilotAnalysis(id);
+      if (cached && cached.createdAt && cached.createdAt > new Date(Date.now() - 60 * 60 * 1000)) {
+        res.json(cached);
+        return;
+      }
+
+      const analysis = await analyzeCampaign(id);
+      res.json(analysis);
+    } catch (error: any) {
+      console.error("Copilot analyze error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/copilot/campaigns/:id/history", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const analyses = await storage.getCopilotAnalysesForCampaign(id);
+      res.json(analyses);
+    } catch (error: any) {
+      console.error("Copilot history error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== DIAGNOSTICS API =====
+  app.get("/api/diagnostics/scan", async (req, res) => {
+    try {
+      const issues = await detectIssues();
+      
+      for (const issue of issues) {
+        const existing = await storage.getDiagnosticIssues({
+          issueType: issue.issueType,
+          status: 'detected',
+          engineId: issue.engineId,
+        });
+        
+        if (existing.length === 0) {
+          await storage.createDiagnosticIssue({
+            issueType: issue.issueType,
+            severity: issue.severity,
+            status: 'detected',
+            engineId: issue.engineId,
+            campaignId: issue.campaignId,
+            jobId: issue.jobId,
+            description: issue.description,
+            logSnippet: issue.logSnippet,
+            autoRepairAttempted: false,
+          });
+        }
+      }
+      
+      res.json({ detected: issues.length, issues });
+    } catch (error: any) {
+      console.error("Diagnostics scan error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/diagnostics/issues/:id/repair", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const issue = await storage.getDiagnosticIssue(parseInt(id));
+      
+      if (!issue) {
+        return res.status(404).json({ error: 'Issue not found' });
+      }
+
+      await storage.updateDiagnosticIssue(parseInt(id), { 
+        status: 'repairing',
+        autoRepairAttempted: true,
+      });
+
+      try {
+        const actions = await repair(
+          issue.issueType, 
+          issue.id, 
+          issue.engineId || undefined, 
+          issue.campaignId || undefined
+        );
+        
+        await storage.updateDiagnosticIssue(parseInt(id), { 
+          status: 'resolved',
+          resolvedAt: new Date(),
+        });
+
+        res.json({ success: true, actions });
+      } catch (repairError: any) {
+        await storage.updateDiagnosticIssue(parseInt(id), { status: 'failed' });
+        throw repairError;
+      }
+    } catch (error: any) {
+      console.error("Diagnostics repair error:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get("/api/diagnostics/issues", async (req, res) => {
+    try {
+      const { severity, status } = req.query;
+      const issues = await storage.getDiagnosticIssues({
+        severity: severity as string,
+        status: status as string,
+      });
+      res.json(issues);
+    } catch (error: any) {
+      console.error("Diagnostics issues error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/diagnostics/issues/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const issue = await storage.getDiagnosticIssue(parseInt(id));
+      
+      if (!issue) {
+        return res.status(404).json({ error: 'Issue not found' });
+      }
+
+      const actions = await storage.getRepairActionsForIssue(parseInt(id));
+      const interpretation = interpretIssue(issue.issueType);
+
+      res.json({ 
+        issue,
+        interpretation,
+        actions,
+      });
+    } catch (error: any) {
+      console.error("Diagnostics issue detail error:", error);
       res.status(500).json({ message: error.message });
     }
   });

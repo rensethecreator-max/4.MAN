@@ -10,6 +10,12 @@ import {
   rssPings,
   indexingConfig,
   pendingIndexUrls,
+  supportConversations,
+  supportMessages,
+  diagnosticIssues,
+  repairActions,
+  systemAlerts,
+  copilotAnalyses,
   type Engine, 
   type InsertEngine,
   type Domain,
@@ -32,6 +38,18 @@ import {
   type InsertIndexingConfig,
   type PendingIndexUrl,
   type InsertPendingIndexUrl,
+  type SupportConversation,
+  type InsertSupportConversation,
+  type SupportMessage,
+  type InsertSupportMessage,
+  type DiagnosticIssue,
+  type InsertDiagnosticIssue,
+  type RepairAction,
+  type InsertRepairAction,
+  type SystemAlert,
+  type InsertSystemAlert,
+  type CopilotAnalysis,
+  type InsertCopilotAnalysis,
   type DashboardStats,
   type PublishedContent,
   type FleetHealthMetrics,
@@ -80,6 +98,7 @@ export interface IStorage {
   getPublishJob(id: string): Promise<PublishJob | undefined>;
   getPublishJobByUrl(url: string): Promise<PublishJob | undefined>;
   getQueuedJobs(limit: number): Promise<PublishJob[]>;
+  getJobsForCampaign(campaignId: string): Promise<PublishJob[]>;
   createPublishJob(job: InsertPublishJob): Promise<PublishJob>;
   updatePublishJob(id: string, updates: Partial<PublishJob>): Promise<PublishJob | undefined>;
 
@@ -138,6 +157,31 @@ export interface IStorage {
   removePendingIndexUrl(id: string): Promise<void>;
   updatePendingIndexUrl(id: string, data: Partial<PendingIndexUrl>): Promise<void>;
   clearPendingIndexUrls(): Promise<number>;
+
+  // Support Conversations
+  createSupportConversation(data: InsertSupportConversation): Promise<SupportConversation>;
+  createSupportMessage(data: InsertSupportMessage): Promise<SupportMessage>;
+  getConversationMessages(conversationId: number): Promise<SupportMessage[]>;
+  getSupportConversation(id: number): Promise<SupportConversation | undefined>;
+
+  // Diagnostic Issues
+  getDiagnosticIssues(filters?: { severity?: string; status?: string; engineId?: string; issueType?: string; limit?: number }): Promise<DiagnosticIssue[]>;
+  getDiagnosticIssue(id: number): Promise<DiagnosticIssue | undefined>;
+  createDiagnosticIssue(data: InsertDiagnosticIssue): Promise<DiagnosticIssue>;
+  updateDiagnosticIssue(id: number, data: Partial<InsertDiagnosticIssue>): Promise<void>;
+  
+  // Repair Actions
+  createRepairAction(data: InsertRepairAction): Promise<RepairAction>;
+  getRepairActionsForIssue(issueId: number): Promise<RepairAction[]>;
+
+  // System Alerts
+  getSystemAlerts(filters?: { severity?: string; alertType?: string; acknowledged?: boolean; limit?: number }): Promise<SystemAlert[]>;
+  createSystemAlert(data: InsertSystemAlert): Promise<SystemAlert>;
+
+  // Copilot Analyses
+  createCopilotAnalysis(data: InsertCopilotAnalysis): Promise<CopilotAnalysis>;
+  getCopilotAnalysesForCampaign(campaignId: string): Promise<CopilotAnalysis[]>;
+  getLatestCopilotAnalysis(campaignId: string): Promise<CopilotAnalysis | undefined>;
 }
 
 /**
@@ -359,6 +403,28 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
       .where(eq(publishJobs.status, "queued"))
       .orderBy(publishJobs.createdAt)
       .limit(limit);
+  }
+
+  async getJobsForCampaign(campaignId: string): Promise<PublishJob[]> {
+    const jobs = await db
+      .select({
+        id: publishJobs.id,
+        contentItemId: publishJobs.contentItemId,
+        engineId: publishJobs.engineId,
+        domainId: publishJobs.domainId,
+        status: publishJobs.status,
+        publishedUrl: publishJobs.publishedUrl,
+        errorMessage: publishJobs.errorMessage,
+        retryCount: publishJobs.retryCount,
+        createdAt: publishJobs.createdAt,
+        startedAt: publishJobs.startedAt,
+        completedAt: publishJobs.completedAt,
+      })
+      .from(publishJobs)
+      .innerJoin(contentItems, eq(publishJobs.contentItemId, contentItems.id))
+      .where(eq(contentItems.campaignId, campaignId))
+      .orderBy(desc(publishJobs.createdAt));
+    return jobs;
   }
 
   async createPublishJob(job: InsertPublishJob): Promise<PublishJob> {
@@ -1390,6 +1456,162 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
   async clearPendingIndexUrls(): Promise<number> {
     const result = await db.delete(pendingIndexUrls).returning();
     return result.length;
+  }
+
+  // Support Conversations
+  async createSupportConversation(data: InsertSupportConversation): Promise<SupportConversation> {
+    const [created] = await db.insert(supportConversations).values(data).returning();
+    return created;
+  }
+
+  async createSupportMessage(data: InsertSupportMessage): Promise<SupportMessage> {
+    const [created] = await db.insert(supportMessages).values(data).returning();
+    
+    // Update conversation's updatedAt timestamp
+    await db
+      .update(supportConversations)
+      .set({ updatedAt: new Date() })
+      .where(eq(supportConversations.id, data.conversationId));
+    
+    return created;
+  }
+
+  async getConversationMessages(conversationId: number): Promise<SupportMessage[]> {
+    return await db
+      .select()
+      .from(supportMessages)
+      .where(eq(supportMessages.conversationId, conversationId))
+      .orderBy(supportMessages.createdAt);
+  }
+
+  async getSupportConversation(id: number): Promise<SupportConversation | undefined> {
+    const [conversation] = await db
+      .select()
+      .from(supportConversations)
+      .where(eq(supportConversations.id, id));
+    return conversation || undefined;
+  }
+
+  // Diagnostic Issues
+  async getDiagnosticIssues(filters?: { severity?: string; status?: string; engineId?: string; issueType?: string; limit?: number }): Promise<DiagnosticIssue[]> {
+    let query = db.select().from(diagnosticIssues);
+    
+    const conditions = [];
+    if (filters?.severity) {
+      conditions.push(eq(diagnosticIssues.severity, filters.severity));
+    }
+    if (filters?.status) {
+      conditions.push(eq(diagnosticIssues.status, filters.status));
+    }
+    if (filters?.engineId) {
+      conditions.push(eq(diagnosticIssues.engineId, filters.engineId));
+    }
+    if (filters?.issueType) {
+      conditions.push(eq(diagnosticIssues.issueType, filters.issueType));
+    }
+    
+    if (conditions.length > 0) {
+      query = query.where(and(...conditions)) as any;
+    }
+    
+    query = query.orderBy(desc(diagnosticIssues.detectedAt)) as any;
+    
+    if (filters?.limit) {
+      query = query.limit(filters.limit) as any;
+    }
+    
+    return await query;
+  }
+
+  async getDiagnosticIssue(id: number): Promise<DiagnosticIssue | undefined> {
+    const [issue] = await db
+      .select()
+      .from(diagnosticIssues)
+      .where(eq(diagnosticIssues.id, id));
+    return issue || undefined;
+  }
+
+  async createDiagnosticIssue(data: InsertDiagnosticIssue): Promise<DiagnosticIssue> {
+    const [created] = await db.insert(diagnosticIssues).values(data).returning();
+    return created;
+  }
+
+  async updateDiagnosticIssue(id: number, data: Partial<InsertDiagnosticIssue>): Promise<void> {
+    await db
+      .update(diagnosticIssues)
+      .set(data)
+      .where(eq(diagnosticIssues.id, id));
+  }
+
+  // Repair Actions
+  async createRepairAction(data: InsertRepairAction): Promise<RepairAction> {
+    const [created] = await db.insert(repairActions).values(data).returning();
+    return created;
+  }
+
+  async getRepairActionsForIssue(issueId: number): Promise<RepairAction[]> {
+    return await db
+      .select()
+      .from(repairActions)
+      .where(eq(repairActions.issueId, issueId))
+      .orderBy(desc(repairActions.executedAt));
+  }
+
+  // System Alerts
+  async getSystemAlerts(filters?: { severity?: string; alertType?: string; acknowledged?: boolean; limit?: number }): Promise<SystemAlert[]> {
+    let query = db.select().from(systemAlerts);
+    
+    const conditions = [];
+    if (filters?.severity) {
+      conditions.push(eq(systemAlerts.severity, filters.severity));
+    }
+    if (filters?.alertType) {
+      conditions.push(eq(systemAlerts.alertType, filters.alertType));
+    }
+    if (filters?.acknowledged !== undefined) {
+      conditions.push(eq(systemAlerts.acknowledged, filters.acknowledged));
+    }
+    
+    if (conditions.length > 0) {
+      query = query.where(and(...conditions)) as any;
+    }
+    
+    query = query.orderBy(desc(systemAlerts.createdAt)) as any;
+    
+    if (filters?.limit) {
+      query = query.limit(filters.limit) as any;
+    }
+    
+    return await query;
+  }
+
+  async createSystemAlert(data: InsertSystemAlert): Promise<SystemAlert> {
+    const [created] = await db.insert(systemAlerts).values(data).returning();
+    return created;
+  }
+
+  // Copilot Analyses
+  async createCopilotAnalysis(data: InsertCopilotAnalysis): Promise<CopilotAnalysis> {
+    const [created] = await db.insert(copilotAnalyses).values(data).returning();
+    return created;
+  }
+
+  async getCopilotAnalysesForCampaign(campaignId: string): Promise<CopilotAnalysis[]> {
+    return await db
+      .select()
+      .from(copilotAnalyses)
+      .where(eq(copilotAnalyses.campaignId, campaignId))
+      .orderBy(desc(copilotAnalyses.createdAt));
+  }
+
+  async getLatestCopilotAnalysis(campaignId: string): Promise<CopilotAnalysis | undefined> {
+    const [analysis] = await db
+      .select()
+      .from(copilotAnalyses)
+      .where(eq(copilotAnalyses.campaignId, campaignId))
+      .orderBy(desc(copilotAnalyses.createdAt))
+      .limit(1);
+    return analysis || undefined;
   }
 }
 

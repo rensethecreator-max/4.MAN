@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
+import FloatingChat from "@/components/floating-chat";
 import Dashboard from "@/pages/dashboard";
 import Engines from "@/pages/engines";
 import Domains from "@/pages/domains";
@@ -17,6 +18,7 @@ import RssPings from "@/pages/rss-pings";
 import FleetHealth from "@/pages/fleet-health";
 import SafetyChecks from "@/pages/safety-checks";
 import Patterns from "@/pages/patterns";
+import SupportHub from "@/pages/support-hub";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -33,6 +35,7 @@ function Router() {
       <Route path="/fleet-health" component={FleetHealth} />
       <Route path="/safety-checks" component={SafetyChecks} />
       <Route path="/patterns" component={Patterns} />
+      <Route path="/support-hub" component={SupportHub} />
       <Route component={NotFound} />
     </Switch>
   );
@@ -63,6 +66,7 @@ function App() {
               </div>
             </div>
           </SidebarProvider>
+          <FloatingChat />
           <Toaster />
         </TooltipProvider>
       </ThemeProvider>

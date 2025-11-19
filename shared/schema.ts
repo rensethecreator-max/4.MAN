@@ -29,7 +29,7 @@ export const RSS_PING_STATUSES = ["success", "failed"] as const;
 export type RssPingStatus = typeof RSS_PING_STATUSES[number];
 
 // Safety Check Types
-export const SAFETY_CHECK_TYPES = ["duplicate_content", "excessive_links", "keyword_stuffing", "short_content", "long_content", "all_caps_title", "bulk_campaign"] as const;
+export const SAFETY_CHECK_TYPES = ["duplicate_content", "excessive_links", "keyword_stuffing", "short_content", "long_content", "all_caps_title", "bulk_campaign", "all_checks"] as const;
 export type SafetyCheckType = typeof SAFETY_CHECK_TYPES[number];
 
 // Safety Check Severity
@@ -61,12 +61,16 @@ export const SUPPORT_MESSAGE_ROLES = ["user", "assistant", "system"] as const;
 export type SupportMessageRole = typeof SUPPORT_MESSAGE_ROLES[number];
 
 // Diagnostic Issue Types
-export const DIAGNOSTIC_ISSUE_TYPES = ["RATE_LIMIT", "CAPTCHA_LOOP", "PROXY_TIMEOUT", "PLATFORM_BLOCK"] as const;
+export const DIAGNOSTIC_ISSUE_TYPES = ["RATE_LIMIT", "CAPTCHA_LOOP", "PROXY_TIMEOUT", "PLATFORM_BLOCK", "HIGH_FAILURE_RATE", "ENGINE_FAILURE", "STUCK_CAMPAIGN"] as const;
 export type DiagnosticIssueType = typeof DIAGNOSTIC_ISSUE_TYPES[number];
 
 // Diagnostic Issue Status
 export const DIAGNOSTIC_ISSUE_STATUSES = ["detected", "analyzing", "repairing", "resolved", "failed"] as const;
 export type DiagnosticIssueStatus = typeof DIAGNOSTIC_ISSUE_STATUSES[number];
+
+// Diagnostic Severities
+export const DIAGNOSTIC_SEVERITIES = ["low", "medium", "high", "critical"] as const;
+export type DiagnosticSeverity = typeof DIAGNOSTIC_SEVERITIES[number];
 
 // Repair Action Types
 export const REPAIR_ACTION_TYPES = ["RETRY_BACKOFF", "ROTATE_PROXY", "SWITCH_ENGINE", "REDUCE_RATE"] as const;
@@ -89,7 +93,7 @@ export const ONBOARDING_STATUSES = ["incomplete", "skipped", "completed"] as con
 export type OnboardingStatus = typeof ONBOARDING_STATUSES[number];
 
 // System Alert Types
-export const SYSTEM_ALERT_TYPES = ["HIGH_FAILURE_RATE", "RATE_LIMIT_REACHED", "ENGINE_DOWN", "BUDGET_WARNING"] as const;
+export const SYSTEM_ALERT_TYPES = ["HIGH_FAILURE_RATE", "RATE_LIMIT_REACHED", "ENGINE_DOWN", "BUDGET_WARNING", "RATE_LIMIT", "PROXY_TIMEOUT", "ENGINE_FAILURE", "PLATFORM_BLOCK", "STUCK_CAMPAIGN", "CAPTCHA_LOOP"] as const;
 export type SystemAlertType = typeof SYSTEM_ALERT_TYPES[number];
 
 // System Alert Severity
@@ -423,7 +427,7 @@ export const systemAlerts = pgTable("system_alerts", {
   message: text("message").notNull(),
   source: varchar("source", { length: 100 }),
   entityType: varchar("entity_type", { length: 50 }),
-  entityId: varchar("entity_id", { length: 255 }),
+  entityId: integer("entity_id"),
   actionRequired: boolean("action_required").default(false),
   acknowledged: boolean("acknowledged").default(false),
   acknowledgedAt: timestamp("acknowledged_at"),
@@ -604,7 +608,7 @@ export const insertDiagnosticIssueSchema = createInsertSchema(diagnosticIssues).
   detectedAt: true,
 }).extend({
   issueType: z.enum(DIAGNOSTIC_ISSUE_TYPES),
-  severity: z.enum(SAFETY_SEVERITIES).optional(),
+  severity: z.enum(DIAGNOSTIC_SEVERITIES).optional(),
   status: z.enum(DIAGNOSTIC_ISSUE_STATUSES).optional(),
 });
 

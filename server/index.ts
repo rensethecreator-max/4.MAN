@@ -132,6 +132,118 @@ app.use((req, res, next) => {
   // Start the processor after a short delay to ensure server is ready
   setTimeout(startQueueProcessor, 5000);
 
+  // Diagnostic Scanner - runs every 5 minutes
+  let diagnosticScannerInterval: NodeJS.Timeout | null = null;
+  
+  const startDiagnosticScanner = () => {
+    log("[DiagnosticScanner] Starting automated diagnostic scanner...");
+    
+    diagnosticScannerInterval = setInterval(async () => {
+      try {
+        log('[DiagnosticScanner] Running automated scan...');
+        const { detectIssues } = await import('./diagnostics/detector');
+        const { repair } = await import('./diagnostics/repair');
+        
+        const issues = await detectIssues();
+        log(`[DiagnosticScanner] Detected ${issues.length} issues`);
+        
+        // Save detected issues
+        for (const issue of issues) {
+          const existing = await storage.getDiagnosticIssues({
+            issueType: issue.issueType,
+            status: 'detected',
+            engineId: issue.engineId,
+          });
+          
+          // Only create if not already detected
+          if (existing.length === 0) {
+            const saved = await storage.createDiagnosticIssue({
+              ...issue,
+              status: 'detected',
+              autoRepairAttempted: false,
+            });
+            
+            // Create system alerts for high/critical issues
+            if (issue.severity === 'critical' || issue.severity === 'high') {
+              await storage.createSystemAlert({
+                alertType: issue.issueType,
+                severity: issue.severity,
+                title: `${issue.severity.toUpperCase()}: ${issue.issueType}`,
+                message: issue.description,
+                source: 'diagnostics',
+                entityType: issue.engineId ? 'engine' : issue.campaignId ? 'campaign' : undefined,
+                entityId: issue.engineId ? parseInt(issue.engineId) : issue.campaignId ? parseInt(issue.campaignId) : undefined,
+                actionRequired: issue.severity === 'critical',
+                acknowledged: false,
+              });
+            }
+            
+            // Auto-repair critical issues
+            if (issue.severity === 'critical') {
+              log(`[DiagnosticScanner] Auto-repairing critical issue ${saved.id}`);
+              await repair(issue.issueType, saved.id, issue.engineId, issue.campaignId);
+              
+              // Mark as auto-repair attempted
+              await storage.updateDiagnosticIssue(saved.id, {
+                autoRepairAttempted: true,
+              });
+            }
+          }
+        }
+        
+        log('[DiagnosticScanner] Scan complete');
+      } catch (error) {
+        console.error('[DiagnosticScanner] Error during scan:', error);
+      }
+    }, 5 * 60 * 1000); // Every 5 minutes
+    
+    log("[DiagnosticScanner] Started (5 minute interval)");
+  };
+
+  // Start diagnostic scanner after a short delay to ensure server is ready
+  setTimeout(startDiagnosticScanner, 5000);
+
+  // Documentation Generator - runs daily at 2 AM
+  let docGeneratorTimeout: NodeJS.Timeout | null = null;
+  let docGeneratorInterval: NodeJS.Timeout | null = null;
+  
+  const scheduleDocGeneration = () => {
+    const now = new Date();
+    const nextRun = new Date();
+    nextRun.setHours(2, 0, 0, 0);
+    
+    if (nextRun <= now) {
+      nextRun.setDate(nextRun.getDate() + 1);
+    }
+    
+    const msUntilNextRun = nextRun.getTime() - now.getTime();
+    
+    docGeneratorTimeout = setTimeout(async () => {
+      try {
+        log('[DocGenerator] Generating daily documentation...');
+        // Placeholder for future auto-docs feature
+        log('[DocGenerator] Documentation generation complete');
+      } catch (error) {
+        console.error('[DocGenerator] Error:', error);
+      }
+      
+      // Schedule next run (24 hours)
+      docGeneratorInterval = setInterval(async () => {
+        try {
+          log('[DocGenerator] Generating daily documentation...');
+          // Placeholder for future auto-docs feature
+          log('[DocGenerator] Documentation generation complete');
+        } catch (error) {
+          console.error('[DocGenerator] Error:', error);
+        }
+      }, 24 * 60 * 60 * 1000);
+    }, msUntilNextRun);
+    
+    log(`[DocGenerator] Scheduled for ${nextRun.toLocaleString()}`);
+  };
+
+  scheduleDocGeneration();
+
   // Graceful shutdown
   const shutdown = async () => {
     log("Shutting down gracefully...");
@@ -140,6 +252,22 @@ app.use((req, res, next) => {
       if (queueProcessorInterval) {
         clearInterval(queueProcessorInterval);
         log("[IndexingQueue] Background queue processor stopped");
+      }
+      
+      // Stop diagnostic scanner
+      if (diagnosticScannerInterval) {
+        clearInterval(diagnosticScannerInterval);
+        log("[DiagnosticScanner] Stopped");
+      }
+      
+      // Stop documentation generator
+      if (docGeneratorTimeout) {
+        clearTimeout(docGeneratorTimeout);
+        log("[DocGenerator] Initial timeout cleared");
+      }
+      if (docGeneratorInterval) {
+        clearInterval(docGeneratorInterval);
+        log("[DocGenerator] Interval stopped");
       }
       
       // Stop worker first

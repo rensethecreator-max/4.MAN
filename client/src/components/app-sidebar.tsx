@@ -1,4 +1,4 @@
-import { LayoutDashboard, Server, Globe, FolderKanban, FileText, Activity, Search, BarChart3, Shield, TrendingUp, Rss } from "lucide-react";
+import { LayoutDashboard, Server, Globe, FolderKanban, FileText, Activity, Search, BarChart3, Shield, TrendingUp, Rss, LifeBuoy } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -69,6 +69,11 @@ const menuItems = [
     title: "Patterns",
     url: "/patterns",
     icon: TrendingUp,
+  },
+  {
+    title: "Support Hub",
+    url: "/support-hub",
+    icon: LifeBuoy,
   },
 ];
 

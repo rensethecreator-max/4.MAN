@@ -106,8 +106,8 @@ function calculateSimilarity(text1: string, text2: string): number {
   const words1 = new Set(clean1.split(/\s+/));
   const words2 = new Set(clean2.split(/\s+/));
   
-  const intersection = new Set([...words1].filter(x => words2.has(x)));
-  const union = new Set([...words1, ...words2]);
+  const intersection = new Set(Array.from(words1).filter(x => words2.has(x)));
+  const union = new Set([...Array.from(words1), ...Array.from(words2)]);
   
   return (intersection.size / union.size) * 100;
 }
@@ -142,7 +142,7 @@ function checkKeywordStuffing(content: ContentItem, issues: SafetyIssue[]): void
   const text = extractText(content.htmlBody);
   const frequencies = countWordFrequencies(text);
   
-  for (const [word, count] of frequencies.entries()) {
+  for (const [word, count] of Array.from(frequencies.entries())) {
     if (count > 10) {
       issues.push({
         type: 'keyword_stuffing',
