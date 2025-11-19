@@ -4,6 +4,7 @@ import { db } from "./db";
 import { engines, contentItems, domains, campaigns } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import { IndexNowClient } from "./indexing/indexnow-client";
+import { indexingConfig, type IndexingProvider } from "./indexing/config";
 
 const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 1000; // 1 second
@@ -116,10 +117,10 @@ function normalizePublishedUrl(url: string | null | undefined, domainRecord?: an
  * Submit a URL to IndexNow for search engine indexing.
  * Non-blocking helper function that updates the indexing submission record with the result.
  */
-async function submitToIndexNow(url: string, submissionId: string): Promise<void> {
+async function submitToIndexNow(url: string, submissionId: string, service: IndexingProvider): Promise<void> {
   try {
     const client = new IndexNowClient();
-    const result = await client.submitUrl(url, 'indexnow');
+    const result = await client.submitUrl(url, service);
     
     // Update submission record with result (using the ID passed directly)
     if (result.success) {
@@ -276,7 +277,7 @@ export async function processPublishJob(jobId: string): Promise<void> {
           // Auto-submit to IndexNow if enabled and publishedUrl exists (completely fire-and-forget)
           const autoIndexingEnabled = process.env.AUTO_INDEXING_ENABLED !== 'false';
           
-          if (autoIndexingEnabled && normalizedUrl) {
+          if (indexingConfig.enabled && autoIndexingEnabled && normalizedUrl) {
             console.log(`[JobProcessor] Auto-indexing enabled - submitting ${normalizedUrl} to IndexNow`);
             
             // Fire-and-forget: create submission and submit to IndexNow asynchronously
@@ -284,12 +285,12 @@ export async function processPublishJob(jobId: string): Promise<void> {
             indexingStorage.createIndexingSubmission({
               publishJobId: jobId,
               url: normalizedUrl,
-              service: 'indexnow',
+              service: indexingConfig.defaultProvider,
               status: 'pending',
             })
             .then(submission => {
               // Submit to IndexNow API (non-blocking)
-              submitToIndexNow(normalizedUrl, submission.id).catch(err => {
+              submitToIndexNow(normalizedUrl, submission.id, indexingConfig.defaultProvider).catch(err => {
                 console.error(`[JobProcessor] IndexNow submission failed for ${normalizedUrl}:`, err);
               });
             })

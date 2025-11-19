@@ -20,6 +20,7 @@ import {
 import { isQueueEnabled } from "./queue/config";
 import { generateRSSFeed, generateSitemap, generateJSONFeed } from "./feeds/generators";
 import { IndexNowClient } from "./indexing/indexnow-client";
+import { indexingConfig, validateProvider } from "./indexing/config";
 import { z } from "zod";
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -729,10 +730,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const schema = z.object({
         url: z.string().url(),
-        service: z.enum(['indexnow', 'bing', 'yandex']).optional().default('bing'),
+        service: z.enum(['bing', 'yandex']).optional().default(indexingConfig.defaultProvider),
       });
       
       const { url, service } = schema.parse(req.body);
+
+      // Validate provider configuration
+      try {
+        validateProvider(service);
+      } catch (error: any) {
+        return res.status(400).json({ message: error.message });
+      }
 
       // Find publish job by URL using efficient targeted query
       const publishJob = await storage.getPublishJobByUrl(url);
@@ -786,10 +794,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const schema = z.object({
         urls: z.array(z.string().url()).min(1),
-        service: z.enum(['indexnow', 'bing', 'yandex']).optional().default('bing'),
+        service: z.enum(['bing', 'yandex']).optional().default(indexingConfig.defaultProvider),
       });
       
       const { urls, service } = schema.parse(req.body);
+
+      // Validate provider configuration
+      try {
+        validateProvider(service);
+      } catch (error: any) {
+        return res.status(400).json({ message: error.message });
+      }
 
       // Find publish jobs for all URLs using efficient targeted queries
       const submissions = [];
@@ -870,10 +885,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const campaignId = req.params.id;
       const schema = z.object({
-        service: z.enum(['indexnow', 'bing', 'yandex']).optional().default('bing'),
+        service: z.enum(['bing', 'yandex']).optional().default(indexingConfig.defaultProvider),
       });
       
       const { service } = schema.parse(req.body);
+
+      // Validate provider configuration
+      try {
+        validateProvider(service);
+      } catch (error: any) {
+        return res.status(400).json({ message: error.message });
+      }
 
       const campaign = await storage.getCampaign(campaignId);
       if (!campaign) {
