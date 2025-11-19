@@ -1,4 +1,5 @@
 import { 
+  users,
   engines, 
   domains, 
   campaigns, 
@@ -16,6 +17,8 @@ import {
   repairActions,
   systemAlerts,
   copilotAnalyses,
+  type User,
+  type UpsertUser,
   type Engine, 
   type InsertEngine,
   type Domain,
@@ -60,6 +63,10 @@ import { enqueueJob } from "./queue/publish-queue";
 import { isQueueEnabled } from "./queue/config";
 
 export interface IStorage {
+  // User operations (mandatory for Replit Auth)
+  getUser(id: string): Promise<User | undefined>;
+  upsertUser(user: UpsertUser): Promise<User>;
+
   // Engines
   getAllEngines(): Promise<Engine[]>;
   getEngine(id: string): Promise<Engine | undefined>;
@@ -206,6 +213,27 @@ export interface IIndexingStorage {
 }
 
 export class DatabaseStorage implements IStorage, IIndexingStorage {
+  // User operations (mandatory for Replit Auth)
+  async getUser(id: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.id, id));
+    return user;
+  }
+
+  async upsertUser(userData: UpsertUser): Promise<User> {
+    const [user] = await db
+      .insert(users)
+      .values(userData)
+      .onConflictDoUpdate({
+        target: users.id,
+        set: {
+          ...userData,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    return user;
+  }
+
   // Engines
   async getAllEngines(): Promise<Engine[]> {
     return await db.select().from(engines).orderBy(desc(engines.createdAt));
