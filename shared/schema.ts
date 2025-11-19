@@ -229,6 +229,8 @@ export type DashboardStats = {
   activeEngines: number;
   errorRate: number;
   activeCampaigns: number;
+  urlsIndexedToday: number;
+  indexingSuccessRate: number;
 };
 
 // Published Content Type for Feeds

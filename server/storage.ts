@@ -435,11 +435,24 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
       .where(eq(campaigns.status, "running"));
     const activeCampaigns = Number(activeCampaignsResult[0]?.count || 0);
 
+    // Get indexing stats
+    const indexingStats = await this.getIndexingStats();
+    const urlsIndexedToday = indexingStats.todayCount;
+    
+    // Calculate indexing success rate
+    const totalIndexingSubmissions = indexingStats.total;
+    const successfulSubmissions = indexingStats.byStatus['success'] || 0;
+    const indexingSuccessRate = totalIndexingSubmissions > 0 
+      ? (successfulSubmissions / totalIndexingSubmissions) * 100 
+      : 0;
+
     return {
       postsToday,
       activeEngines,
       errorRate,
       activeCampaigns,
+      urlsIndexedToday,
+      indexingSuccessRate,
     };
   }
 

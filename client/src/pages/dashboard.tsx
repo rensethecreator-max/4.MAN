@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Activity, CheckCircle2, AlertCircle, TrendingUp } from "lucide-react";
+import { Activity, CheckCircle2, AlertCircle, TrendingUp, Link, CheckCircle } from "lucide-react";
 import type { DashboardStats, PublishJob } from "@shared/schema";
 
 export default function Dashboard() {
@@ -38,6 +38,18 @@ export default function Dashboard() {
       icon: Activity,
       color: "text-chart-2",
     },
+    {
+      title: "URLs Indexed Today",
+      value: stats?.urlsIndexedToday ?? 0,
+      icon: Link,
+      color: "text-chart-3",
+    },
+    {
+      title: "Indexing Success Rate",
+      value: stats?.indexingSuccessRate != null ? `${stats.indexingSuccessRate.toFixed(1)}%` : "0%",
+      icon: CheckCircle,
+      color: "text-status-online",
+    },
   ];
 
   return (
@@ -50,7 +62,7 @@ export default function Dashboard() {
       </div>
 
       {/* Stats Grid */}
-      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
         {statCards.map((stat) => (
           <Card key={stat.title} data-testid={`card-stat-${stat.title.toLowerCase().replace(/\s+/g, '-')}`}>
             <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
