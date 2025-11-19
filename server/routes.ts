@@ -9,6 +9,12 @@ import {
   insertContentItemSchema,
   insertPublishJobSchema,
   insertIndexingSubmissionSchema,
+  insertIndexingConfigSchema,
+  insertSafetyCheckSchema,
+  insertRssPingSchema,
+  type EngineType,
+  type RssPingService,
+  RSS_PING_SERVICES,
 } from "@shared/schema";
 import { 
   enqueueJob, 
@@ -21,6 +27,9 @@ import { isQueueEnabled } from "./queue/config";
 import { generateRSSFeed, generateSitemap, generateJSONFeed } from "./feeds/generators";
 import { IndexNowClient } from "./indexing/indexnow-client";
 import { indexingConfig, validateProvider } from "./indexing/config";
+import { indexingQueue } from "./indexing/indexing-queue";
+import { validateContent, validateCampaign } from "./safety/content-validator";
+import { pingMultipleServices, constructFeedUrl, extractBlogInfo } from "./rss/pinger-client";
 import { z } from "zod";
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -69,6 +78,192 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.post("/api/engines/:id/clone", async (req, res) => {
+    try {
+      const sourceEngine = await storage.getEngine(req.params.id);
+      if (!sourceEngine) {
+        return res.status(404).json({ message: "Engine not found" });
+      }
+
+      const cloneNameSchema = z.object({
+        name: z.string().optional(),
+      });
+      const { name } = cloneNameSchema.parse(req.body);
+
+      const clonedEngine = await storage.createEngine({
+        name: name || `${sourceEngine.name} (Copy)`,
+        type: sourceEngine.type as EngineType,
+        baseUrl: sourceEngine.baseUrl,
+        authJson: {},
+        rateLimitPerHour: sourceEngine.rateLimitPerHour,
+        maxDailyPosts: sourceEngine.maxDailyPosts,
+        isActive: sourceEngine.isActive,
+      });
+
+      res.status(201).json(clonedEngine);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/engines/bulk-import", async (req, res) => {
+    try {
+      // Validate request body is an array
+      const bulkImportSchema = z.array(z.object({
+        name: z.string(),
+        platform: z.string().optional(),
+        type: z.string().optional(),
+        status: z.string().optional(),
+        isActive: z.boolean().optional(),
+        authJson: z.any().optional(),
+        hourlyLimit: z.number().optional(),
+        rateLimitPerHour: z.number().optional(),
+        dailyLimit: z.number().optional(),
+        maxDailyPosts: z.number().optional(),
+        baseUrl: z.string().optional(),
+      }));
+
+      const rawEngines = bulkImportSchema.parse(req.body);
+
+      const validEngines = [];
+      const errors: string[] = [];
+
+      // Process each engine
+      for (let i = 0; i < rawEngines.length; i++) {
+        const raw = rawEngines[i];
+        
+        try {
+          // Transform user-friendly format to database format
+          const engineData: any = {
+            name: raw.name,
+            type: raw.type || raw.platform,
+            authJson: raw.authJson,
+            baseUrl: raw.baseUrl,
+          };
+
+          // Handle status -> isActive transformation
+          if (raw.isActive !== undefined) {
+            engineData.isActive = raw.isActive;
+          } else if (raw.status !== undefined) {
+            engineData.isActive = raw.status === "active";
+          }
+
+          // Handle rate limits
+          if (raw.rateLimitPerHour !== undefined) {
+            engineData.rateLimitPerHour = raw.rateLimitPerHour;
+          } else if (raw.hourlyLimit !== undefined) {
+            engineData.rateLimitPerHour = raw.hourlyLimit;
+          }
+
+          if (raw.maxDailyPosts !== undefined) {
+            engineData.maxDailyPosts = raw.maxDailyPosts;
+          } else if (raw.dailyLimit !== undefined) {
+            engineData.maxDailyPosts = raw.dailyLimit;
+          }
+
+          // Validate against insertEngineSchema
+          const validated = insertEngineSchema.parse(engineData);
+          validEngines.push(validated);
+        } catch (error: any) {
+          errors.push(`Engine ${i + 1} (${raw.name}): ${error.message}`);
+        }
+      }
+
+      // Create valid engines in a transaction
+      let createdEngines: any[] = [];
+      if (validEngines.length > 0) {
+        try {
+          createdEngines = await storage.createEngines(validEngines);
+        } catch (error: any) {
+          return res.status(500).json({
+            created: 0,
+            failed: rawEngines.length,
+            errors: [`Transaction failed: ${error.message}`, ...errors],
+          });
+        }
+      }
+
+      res.status(createdEngines.length > 0 ? 201 : 400).json({
+        created: createdEngines.length,
+        failed: errors.length,
+        errors: errors,
+        engines: createdEngines,
+      });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/engines/bulk-update", async (req, res) => {
+    try {
+      const bulkUpdateSchema = z.object({
+        ids: z.array(z.string()),
+        updates: z.object({
+          isActive: z.boolean().optional(),
+        }),
+      });
+
+      const { ids, updates } = bulkUpdateSchema.parse(req.body);
+      
+      if (ids.length === 0) {
+        return res.status(400).json({ message: "No engine IDs provided" });
+      }
+
+      const updated = await storage.updateEngines(ids, updates);
+      res.json({ updated });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/engines/bulk-delete", async (req, res) => {
+    try {
+      const bulkDeleteSchema = z.object({
+        ids: z.array(z.string()),
+      });
+
+      const { ids } = bulkDeleteSchema.parse(req.body);
+      
+      if (ids.length === 0) {
+        return res.status(400).json({ message: "No engine IDs provided" });
+      }
+
+      const deleted = await storage.deleteEngines(ids);
+      res.json({ deleted });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  // ===== RISK SCORING - ENGINES =====
+  app.get("/api/engines/:id/risk-score", async (req, res) => {
+    try {
+      const engine = await storage.getEngine(req.params.id);
+      if (!engine) {
+        return res.status(404).json({ message: "Engine not found" });
+      }
+      res.json({ riskScore: engine.riskScore });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/engines/:id/recalculate-risk", async (req, res) => {
+    try {
+      const engine = await storage.getEngine(req.params.id);
+      if (!engine) {
+        return res.status(404).json({ message: "Engine not found" });
+      }
+
+      const score = await storage.calculateEngineRiskScore(req.params.id);
+      await storage.updateEngineRiskScore(req.params.id, score);
+
+      res.json({ riskScore: score });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ===== DOMAINS =====
   app.get("/api/domains", async (req, res) => {
     try {
@@ -111,6 +306,158 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(domain);
     } catch (error: any) {
       res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/domains/bulk-assign", async (req, res) => {
+    try {
+      const bulkAssignSchema = z.object({
+        domains: z.array(z.string().min(1)),
+        engineId: z.string(),
+      });
+
+      const { domains: domainList, engineId } = bulkAssignSchema.parse(req.body);
+
+      const engine = await storage.getEngine(engineId);
+      if (!engine) {
+        return res.status(404).json({ error: "Engine not found" });
+      }
+
+      const results = { created: 0, failed: 0, errors: [] as string[] };
+
+      for (const domainStr of domainList) {
+        const trimmedDomain = domainStr.trim();
+        
+        if (!trimmedDomain) {
+          continue;
+        }
+
+        try {
+          let cleanDomain = trimmedDomain;
+          if (cleanDomain.startsWith('http://')) {
+            cleanDomain = cleanDomain.substring(7);
+          } else if (cleanDomain.startsWith('https://')) {
+            cleanDomain = cleanDomain.substring(8);
+          }
+          cleanDomain = cleanDomain.replace(/\/$/, '');
+
+          await storage.createDomain({
+            domain: cleanDomain,
+            engineId,
+            isActive: true,
+          });
+          results.created++;
+        } catch (error: any) {
+          results.failed++;
+          results.errors.push(`${trimmedDomain}: ${error.message}`);
+        }
+      }
+
+      res.status(results.created > 0 ? 201 : 400).json(results);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/domains/bulk-update", async (req, res) => {
+    try {
+      const bulkUpdateSchema = z.object({
+        ids: z.array(z.string()),
+        updates: z.object({
+          isActive: z.boolean().optional(),
+          engineId: z.string().optional(),
+        }),
+      });
+
+      const { ids, updates } = bulkUpdateSchema.parse(req.body);
+      
+      if (ids.length === 0) {
+        return res.status(400).json({ message: "No domain IDs provided" });
+      }
+
+      const updated = await storage.updateDomains(ids, updates);
+      res.json({ updated });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/domains/bulk-delete", async (req, res) => {
+    try {
+      const bulkDeleteSchema = z.object({
+        ids: z.array(z.string()),
+      });
+
+      const { ids } = bulkDeleteSchema.parse(req.body);
+      
+      if (ids.length === 0) {
+        return res.status(400).json({ message: "No domain IDs provided" });
+      }
+
+      const deleted = await storage.deleteDomains(ids);
+      res.json({ deleted });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  // ===== RISK SCORING - DOMAINS =====
+  app.get("/api/domains/:id/risk-score", async (req, res) => {
+    try {
+      const domain = await storage.getDomain(req.params.id);
+      if (!domain) {
+        return res.status(404).json({ message: "Domain not found" });
+      }
+      res.json({ riskScore: domain.riskScore });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/domains/:id/recalculate-risk", async (req, res) => {
+    try {
+      const domain = await storage.getDomain(req.params.id);
+      if (!domain) {
+        return res.status(404).json({ message: "Domain not found" });
+      }
+
+      const score = await storage.calculateDomainRiskScore(req.params.id);
+      await storage.updateDomainRiskScore(req.params.id, score);
+
+      res.json({ riskScore: score });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== RISK SCORING - ANALYTICS =====
+  app.post("/api/analytics/recalculate-all-risk", async (req, res) => {
+    try {
+      const engines = await storage.getAllEngines();
+      const domains = await storage.getAllDomains();
+
+      let enginesUpdated = 0;
+      let domainsUpdated = 0;
+
+      for (const engine of engines) {
+        const score = await storage.calculateEngineRiskScore(engine.id);
+        await storage.updateEngineRiskScore(engine.id, score);
+        enginesUpdated++;
+      }
+
+      for (const domain of domains) {
+        const score = await storage.calculateDomainRiskScore(domain.id);
+        await storage.updateDomainRiskScore(domain.id, score);
+        domainsUpdated++;
+      }
+
+      res.json({ 
+        success: true,
+        enginesUpdated,
+        domainsUpdated,
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
     }
   });
 
@@ -198,7 +545,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         for (const { job, url } of jobsWithUrls) {
           const submission = await indexingStorage.createIndexingSubmission({
             publishJobId: job.id,
-            url: url,
+            url: url as string,
             service: 'indexnow',
             status: 'failed',
             responseData: batchError.responseData || null,
@@ -242,7 +589,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         
         const submission = await indexingStorage.createIndexingSubmission({
           publishJobId: job.id,
-          url: url,
+          url: url as string,
           service: 'indexnow',
           status: result.success ? 'success' : 'failed',
           responseData: result.responseData || null,
@@ -336,7 +683,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         for (const { job, url } of jobsWithUrls) {
           const submission = await indexingStorage.createIndexingSubmission({
             publishJobId: job.id,
-            url: url,
+            url: url as string,
             service: 'indexnow',
             status: 'failed',
             responseData: batchError.responseData || null,
@@ -380,7 +727,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         
         const submission = await indexingStorage.createIndexingSubmission({
           publishJobId: job.id,
-          url: url,
+          url: url as string,
           service: 'indexnow',
           status: result.success ? 'success' : 'failed',
           responseData: result.responseData || null,
@@ -400,6 +747,197 @@ export async function registerRoutes(app: Express): Promise<Server> {
         error: "Failed to reindex URLs", 
         message: error.message 
       });
+    }
+  });
+
+  // ===== SAFETY CHECKS =====
+  app.post("/api/content-items/:id/safety-check", async (req, res) => {
+    try {
+      const contentItem = await storage.getContentItem(req.params.id);
+      if (!contentItem) {
+        return res.status(404).json({ message: "Content item not found" });
+      }
+
+      const result = await validateContent(contentItem);
+      
+      for (const issue of result.issues) {
+        await storage.createSafetyCheck({
+          contentItemId: contentItem.id,
+          campaignId: contentItem.campaignId,
+          checkType: issue.type,
+          severity: issue.severity,
+          passed: false,
+          details: JSON.stringify({ message: issue.message, ...issue.details }),
+        });
+      }
+      
+      if (result.issues.length === 0) {
+        await storage.createSafetyCheck({
+          contentItemId: contentItem.id,
+          campaignId: contentItem.campaignId,
+          checkType: 'all_checks',
+          severity: 'low',
+          passed: true,
+          details: JSON.stringify({ message: 'All safety checks passed' }),
+        });
+      }
+
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/content-items/:id/safety-checks", async (req, res) => {
+    try {
+      const checks = await storage.getSafetyChecksForContent(req.params.id);
+      res.json(checks);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/campaigns/:id/safety-check", async (req, res) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) {
+        return res.status(404).json({ message: "Campaign not found" });
+      }
+
+      const result = await validateCampaign(req.params.id);
+      
+      for (const contentResult of result.contentResults) {
+        for (const issue of contentResult.result.issues) {
+          await storage.createSafetyCheck({
+            contentItemId: contentResult.contentId,
+            campaignId: req.params.id,
+            checkType: issue.type,
+            severity: issue.severity,
+            passed: false,
+            details: JSON.stringify({ message: issue.message, ...issue.details }),
+          });
+        }
+        
+        if (contentResult.result.issues.length === 0) {
+          await storage.createSafetyCheck({
+            contentItemId: contentResult.contentId,
+            campaignId: req.params.id,
+            checkType: 'all_checks',
+            severity: 'low',
+            passed: true,
+            details: JSON.stringify({ message: 'All safety checks passed' }),
+          });
+        }
+      }
+
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/safety-checks", async (req, res) => {
+    try {
+      const { severity, checkType, passed, limit } = req.query;
+      const checks = await storage.getAllSafetyChecks({
+        severity: severity as string | undefined,
+        checkType: checkType as string | undefined,
+        passed: passed === 'true' ? true : passed === 'false' ? false : undefined,
+        limit: limit ? parseInt(limit as string) : undefined,
+      });
+      res.json(checks);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== PUBLISHING PATTERNS =====
+  app.get("/api/engines/:id/patterns", async (req, res) => {
+    try {
+      const patterns = await storage.getPatternsByEngine(req.params.id);
+      res.json(patterns);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/campaigns/:id/patterns", async (req, res) => {
+    try {
+      const patterns = await storage.getPatternsByCampaign(req.params.id);
+      res.json(patterns);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/analytics/anomalous-patterns", async (req, res) => {
+    try {
+      const threshold = parseInt(req.query.threshold as string) || 30;
+      const patterns = await storage.getAnomalousPatterns(threshold);
+      res.json(patterns);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/patterns", async (req, res) => {
+    try {
+      const { timeWindow, patternType, limit } = req.query;
+      const patterns = await storage.getAllPatterns({
+        timeWindow: timeWindow as string | undefined,
+        patternType: patternType as string | undefined,
+        limit: limit ? parseInt(limit as string) : undefined,
+      });
+      res.json(patterns);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/analytics/analyze-patterns", async (req, res) => {
+    try {
+      const { analyzePublishingPattern, getTimeWindowBoundaries } = await import("./analytics/pattern-analyzer");
+      const analysisSchema = z.object({
+        engineId: z.string().optional(),
+        campaignId: z.string().optional(),
+        timeWindow: z.enum(['hourly', 'daily', 'weekly']).default('daily'),
+      });
+
+      const { engineId, campaignId, timeWindow } = analysisSchema.parse(req.body);
+
+      if (!engineId && !campaignId) {
+        return res.status(400).json({ message: "Either engineId or campaignId is required" });
+      }
+
+      const { start, end } = getTimeWindowBoundaries(timeWindow);
+      
+      let jobs;
+      if (engineId) {
+        jobs = await storage.getJobsForEngineInTimeWindow(engineId, start, end);
+      } else if (campaignId) {
+        jobs = await storage.getJobsForCampaignInTimeWindow(campaignId, start, end);
+      }
+
+      const analysis = await analyzePublishingPattern(jobs || [], timeWindow);
+
+      // Store the pattern analysis
+      const pattern = await storage.createPublishingPattern({
+        engineId: engineId || null,
+        campaignId: campaignId || null,
+        timeWindow,
+        patternType: analysis.patternType,
+        jobCount: analysis.details.jobCount,
+        avgInterval: analysis.details.avgInterval || null,
+        anomalyScore: analysis.anomalyScore,
+        metadata: analysis.details,
+      });
+
+      res.json({
+        pattern,
+        analysis,
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
     }
   });
 
@@ -500,6 +1038,91 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       await processPublishJob(jobId);
       res.json({ message: "Job processed successfully", jobId });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== RSS PINGS =====
+  // Manually trigger RSS ping for a successful publish job
+  app.post("/api/publish-jobs/:id/ping-rss", async (req, res) => {
+    try {
+      const jobId = req.params.id;
+      const job = await storage.getPublishJob(jobId);
+      
+      if (!job) {
+        return res.status(404).json({ message: "Job not found" });
+      }
+
+      if (!job.publishedUrl) {
+        return res.status(400).json({ message: "Job has no published URL" });
+      }
+
+      if (job.status !== "success") {
+        return res.status(400).json({ message: "Job must be successful to ping RSS" });
+      }
+
+      // Parse request body for optional services and feed URL pattern
+      const pingSchema = z.object({
+        services: z.array(z.enum(['pingomatic', 'google', 'bing', 'feedburner'] as const)).optional(),
+        feedUrlPattern: z.string().optional(),
+      });
+      
+      const { services, feedUrlPattern } = pingSchema.parse(req.body || {});
+
+      // Use provided services or default to all
+      const servicesToPing = services || ['pingomatic', 'google', 'bing'] as RssPingService[];
+
+      // Construct feed URL
+      const feedUrl = constructFeedUrl(job.publishedUrl, feedUrlPattern);
+      const { blogName, blogUrl } = extractBlogInfo(job.publishedUrl);
+
+      // Ping all services in parallel
+      const results = await pingMultipleServices(servicesToPing, feedUrl, blogName, blogUrl);
+
+      // Store results in database
+      const storedPings = await Promise.all(
+        results.map(result =>
+          storage.createRssPing({
+            publishJobId: jobId,
+            service: result.service as RssPingService,
+            feedUrl,
+            status: result.success ? 'success' : 'failed',
+            responseData: result.responseData || null,
+            errorMessage: result.errorMessage || null,
+          })
+        )
+      );
+
+      res.json({ 
+        message: `Pinged ${results.length} RSS services`,
+        results: storedPings,
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Get RSS ping history for a specific job
+  app.get("/api/publish-jobs/:id/rss-pings", async (req, res) => {
+    try {
+      const pings = await storage.getRssPingsForJob(req.params.id);
+      res.json(pings);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Get all RSS pings with optional filters
+  app.get("/api/rss-pings", async (req, res) => {
+    try {
+      const { service, status, limit } = req.query;
+      const pings = await storage.getAllRssPings({
+        service: service as string | undefined,
+        status: status as string | undefined,
+        limit: limit ? parseInt(limit as string) : undefined,
+      });
+      res.json(pings);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -1233,6 +1856,73 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const stats = await indexingStorage.getIndexingStats();
       res.json(stats);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Get indexing configuration
+  app.get("/api/indexing/config", async (req, res) => {
+    try {
+      const config = await storage.getIndexingConfig();
+      res.json(config);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Update indexing configuration
+  app.put("/api/indexing/config", async (req, res) => {
+    try {
+      const data = insertIndexingConfigSchema.partial().parse(req.body);
+      const config = await storage.updateIndexingConfig(data);
+      res.json(config);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  // Get indexing queue status
+  app.get("/api/indexing/queue-status", async (req, res) => {
+    try {
+      const stats = await indexingQueue.getQueueStats();
+      res.json(stats);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Manually trigger queue processing
+  app.post("/api/indexing/process-queue", async (req, res) => {
+    try {
+      const result = await indexingQueue.processAllWithDelay();
+      res.json({
+        message: "Queue processing completed",
+        ...result,
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Clear indexing queue (admin function)
+  app.delete("/api/indexing/queue", async (req, res) => {
+    try {
+      const count = await indexingQueue.clearQueue();
+      res.json({
+        message: "Queue cleared",
+        clearedCount: count,
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ===== ANALYTICS =====
+  app.get("/api/analytics/fleet-health", async (req, res) => {
+    try {
+      const metrics = await storage.getFleetHealthMetrics();
+      res.json(metrics);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

@@ -6,16 +6,31 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { Plus, FileText, Search, RefreshCw } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Plus, FileText, Search, RefreshCw, Shield, AlertTriangle, CheckCircle } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ContentItem, Campaign } from "@shared/schema";
 import { AddContentDialog } from "@/components/dialogs/add-content-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 
+interface SafetyIssue {
+  type: string;
+  severity: 'low' | 'medium' | 'high';
+  message: string;
+  details?: any;
+}
+
+interface SafetyCheckResult {
+  passed: boolean;
+  issues: SafetyIssue[];
+}
+
 export default function ContentItems() {
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [safetyCheckResult, setSafetyCheckResult] = useState<SafetyCheckResult | null>(null);
+  const [selectedContentTitle, setSelectedContentTitle] = useState<string>("");
   const { toast } = useToast();
   
   const { data: contentItems, isLoading: contentLoading } = useQuery<ContentItem[]>({
@@ -50,6 +65,26 @@ export default function ContentItems() {
         variant: "destructive",
         title: "Re-index failed",
         description: error.message || "Failed to re-index URLs",
+      });
+    },
+  });
+
+  const safetyCheckMutation = useMutation({
+    mutationFn: async ({ contentId, title }: { contentId: string; title: string }) => {
+      const res = await apiRequest('POST', `/api/content-items/${contentId}/safety-check`);
+      const data = await res.json();
+      return { result: data, title };
+    },
+    onSuccess: ({ result, title }: { result: SafetyCheckResult; title: string }) => {
+      setSafetyCheckResult(result);
+      setSelectedContentTitle(title);
+      queryClient.invalidateQueries({ queryKey: ["/api/safety-checks"] });
+    },
+    onError: (error: any) => {
+      toast({
+        variant: "destructive",
+        title: "Safety check failed",
+        description: error.message || "Failed to run safety checks",
       });
     },
   });
@@ -174,6 +209,24 @@ export default function ContentItems() {
                               <Button 
                                 variant="ghost" 
                                 size="sm"
+                                onClick={() => safetyCheckMutation.mutate({ contentId: item.id, title: item.title })}
+                                disabled={safetyCheckMutation.isPending}
+                                data-testid={`button-safety-${item.id}`}
+                              >
+                                {safetyCheckMutation.isPending ? (
+                                  <Shield className="h-4 w-4 animate-pulse" />
+                                ) : (
+                                  <Shield className="h-4 w-4" />
+                                )}
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>Run safety check</TooltipContent>
+                          </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button 
+                                variant="ghost" 
+                                size="sm"
                                 onClick={() => reindexMutation.mutate(item.id)}
                                 disabled={reindexMutation.isPending}
                                 data-testid={`button-reindex-${item.id}`}
@@ -217,6 +270,92 @@ export default function ContentItems() {
       </Card>
 
       <AddContentDialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen} />
+      
+      <Dialog open={safetyCheckResult !== null} onOpenChange={() => setSafetyCheckResult(null)}>
+        <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              {safetyCheckResult?.passed ? (
+                <>
+                  <CheckCircle className="h-5 w-5 text-green-500" />
+                  Safety Check Passed
+                </>
+              ) : (
+                <>
+                  <AlertTriangle className="h-5 w-5 text-yellow-500" />
+                  Safety Issues Detected
+                </>
+              )}
+            </DialogTitle>
+            <DialogDescription>
+              Content: {selectedContentTitle}
+            </DialogDescription>
+          </DialogHeader>
+          
+          <div className="space-y-4">
+            {safetyCheckResult?.passed ? (
+              <Card>
+                <CardContent className="pt-6">
+                  <div className="flex items-center gap-3 text-green-600">
+                    <CheckCircle className="h-6 w-6" />
+                    <div>
+                      <p className="font-medium">All safety checks passed</p>
+                      <p className="text-sm text-muted-foreground">No issues detected with this content</p>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            ) : (
+              <div className="space-y-3">
+                {safetyCheckResult?.issues.map((issue, idx) => {
+                  const severityColor = {
+                    high: 'destructive',
+                    medium: 'default',
+                    low: 'outline'
+                  }[issue.severity] as 'destructive' | 'default' | 'outline';
+
+                  return (
+                    <Card key={idx} className="border-l-4" style={{
+                      borderLeftColor: issue.severity === 'high' ? 'hsl(var(--destructive))' : 
+                                      issue.severity === 'medium' ? 'hsl(var(--warning))' : 
+                                      'hsl(var(--muted-foreground))'
+                    }}>
+                      <CardContent className="pt-6">
+                        <div className="space-y-2">
+                          <div className="flex items-start justify-between gap-4">
+                            <div className="flex-1">
+                              <div className="flex items-center gap-2 mb-2">
+                                <Badge variant={severityColor} data-testid={`badge-severity-${issue.severity}`}>
+                                  {issue.severity.toUpperCase()}
+                                </Badge>
+                                <span className="text-xs text-muted-foreground font-mono">{issue.type}</span>
+                              </div>
+                              <p className="text-sm font-medium">{issue.message}</p>
+                            </div>
+                          </div>
+                          {issue.details && Object.keys(issue.details).length > 0 && (
+                            <div className="mt-3 text-xs text-muted-foreground bg-muted p-3 rounded">
+                              <pre className="whitespace-pre-wrap">
+                                {JSON.stringify(issue.details, null, 2)}
+                              </pre>
+                            </div>
+                          )}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          
+          <div className="flex justify-end gap-2 mt-4">
+            <Button variant="outline" onClick={() => setSafetyCheckResult(null)} data-testid="button-close-dialog">
+              Close
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

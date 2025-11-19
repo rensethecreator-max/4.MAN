@@ -13,6 +13,10 @@ import Campaigns from "@/pages/campaigns";
 import ContentItems from "@/pages/content-items";
 import Jobs from "@/pages/jobs";
 import Indexing from "@/pages/indexing";
+import RssPings from "@/pages/rss-pings";
+import FleetHealth from "@/pages/fleet-health";
+import SafetyChecks from "@/pages/safety-checks";
+import Patterns from "@/pages/patterns";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -25,6 +29,10 @@ function Router() {
       <Route path="/content" component={ContentItems} />
       <Route path="/jobs" component={Jobs} />
       <Route path="/indexing" component={Indexing} />
+      <Route path="/rss-pings" component={RssPings} />
+      <Route path="/fleet-health" component={FleetHealth} />
+      <Route path="/safety-checks" component={SafetyChecks} />
+      <Route path="/patterns" component={Patterns} />
       <Route component={NotFound} />
     </Switch>
   );

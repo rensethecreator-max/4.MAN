@@ -1,14 +1,16 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Activity, Search, Filter, ExternalLink, AlertCircle, CheckCircle2, Clock, Loader2 } from "lucide-react";
+import { Activity, Search, Filter, ExternalLink, AlertCircle, CheckCircle2, Clock, Loader2, Rss } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { PublishJob, Engine, ContentItem } from "@shared/schema";
+import type { PublishJob, Engine, ContentItem, RssPing } from "@shared/schema";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/hooks/use-toast";
+import { queryClient, apiRequest } from "@/lib/queryClient";
 
 const statusConfig = {
   queued: { icon: Clock, color: "bg-muted text-muted-foreground", label: "Queued" },
@@ -17,9 +19,44 @@ const statusConfig = {
   failed: { icon: AlertCircle, color: "bg-status-busy/10 text-status-busy", label: "Failed" },
 };
 
+function RssPingStatus({ jobId }: { jobId: string }) {
+  const { data: pings, isLoading } = useQuery<RssPing[]>({
+    queryKey: ["/api/publish-jobs", jobId, "rss-pings"],
+    queryFn: async () => {
+      const response = await fetch(`/api/publish-jobs/${jobId}/rss-pings`);
+      if (!response.ok) throw new Error("Failed to fetch RSS pings");
+      return response.json();
+    },
+  });
+
+  if (isLoading) {
+    return <Skeleton className="h-6 w-16" />;
+  }
+
+  if (!pings || pings.length === 0) {
+    return <span className="text-xs text-muted-foreground">-</span>;
+  }
+
+  const successful = pings.filter(p => p.status === 'success').length;
+  const total = pings.length;
+
+  return (
+    <div className="flex items-center gap-2">
+      <Badge 
+        className={successful === total ? "bg-status-online/10 text-status-online" : "bg-status-away/10 text-status-away"}
+        data-testid={`badge-rss-pings-${jobId}`}
+      >
+        <Rss className="h-3 w-3 mr-1" />
+        {successful}/{total}
+      </Badge>
+    </div>
+  );
+}
+
 export default function Jobs() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const { toast } = useToast();
   
   const { data: jobs, isLoading: jobsLoading } = useQuery<PublishJob[]>({
     queryKey: ["/api/publish-jobs"],
@@ -31,6 +68,33 @@ export default function Jobs() {
 
   const { data: contentItems } = useQuery<ContentItem[]>({
     queryKey: ["/api/content-items"],
+  });
+
+  // Ping RSS mutation
+  const pingRssMutation = useMutation({
+    mutationFn: async (jobId: string) => {
+      return await apiRequest(`/api/publish-jobs/${jobId}/ping-rss`, {
+        method: "POST",
+        body: JSON.stringify({}),
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+    onSuccess: (data, jobId) => {
+      toast({
+        title: "RSS ping successful",
+        description: `Pinged ${data.results?.length || 0} RSS services`,
+      });
+      // Invalidate RSS pings query
+      queryClient.invalidateQueries({ queryKey: ["/api/publish-jobs", jobId, "rss-pings"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/rss-pings"] });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "RSS ping failed",
+        description: error.message || "Failed to ping RSS services",
+        variant: "destructive",
+      });
+    },
   });
 
   const getEngineForJob = (engineId: string | null) => {
@@ -113,6 +177,7 @@ export default function Jobs() {
                   <TableHead>Engine</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Created</TableHead>
+                  <TableHead>RSS Pings</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
@@ -164,22 +229,39 @@ export default function Jobs() {
                       <TableCell className="text-sm text-muted-foreground">
                         {new Date(job.createdAt).toLocaleString()}
                       </TableCell>
+                      <TableCell>
+                        <RssPingStatus jobId={job.id} />
+                      </TableCell>
                       <TableCell className="text-right">
-                        {job.publishedUrl ? (
-                          <Button 
-                            variant="ghost" 
-                            size="sm" 
-                            asChild
-                            data-testid={`button-view-${job.id}`}
-                          >
-                            <a href={job.publishedUrl} target="_blank" rel="noopener noreferrer">
-                              <ExternalLink className="h-3 w-3 mr-2" />
-                              View
-                            </a>
-                          </Button>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">No URL</span>
-                        )}
+                        <div className="flex items-center justify-end gap-2">
+                          {job.publishedUrl && job.status === "success" && (
+                            <Button 
+                              variant="ghost" 
+                              size="sm"
+                              onClick={() => pingRssMutation.mutate(job.id)}
+                              disabled={pingRssMutation.isPending}
+                              data-testid={`button-ping-${job.id}`}
+                            >
+                              <Rss className={`h-3 w-3 mr-2 ${pingRssMutation.isPending ? 'animate-spin' : ''}`} />
+                              Ping
+                            </Button>
+                          )}
+                          {job.publishedUrl ? (
+                            <Button 
+                              variant="ghost" 
+                              size="sm" 
+                              asChild
+                              data-testid={`button-view-${job.id}`}
+                            >
+                              <a href={job.publishedUrl} target="_blank" rel="noopener noreferrer">
+                                <ExternalLink className="h-3 w-3 mr-2" />
+                                View
+                              </a>
+                            </Button>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">No URL</span>
+                          )}
+                        </div>
                       </TableCell>
                     </TableRow>
                   );

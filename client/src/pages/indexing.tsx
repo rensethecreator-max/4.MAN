@@ -1,15 +1,20 @@
 import { useState, useEffect, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Search, Filter, RefreshCw, ExternalLink, CheckCircle2, Clock, AlertCircle, Database } from "lucide-react";
+import { Search, Filter, RefreshCw, ExternalLink, CheckCircle2, Clock, AlertCircle, Database, Settings, Play, Trash2 } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { IndexingSubmission } from "@shared/schema";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Separator } from "@/components/ui/separator";
+import type { IndexingSubmission, IndexingConfig } from "@shared/schema";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 
 const statusConfig = {
   pending: { icon: Clock, color: "bg-muted text-muted-foreground", label: "Pending" },
@@ -20,10 +25,128 @@ const statusConfig = {
 const PAGE_SIZE = 50;
 
 export default function Indexing() {
+  const { toast } = useToast();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [serviceFilter, setServiceFilter] = useState<string>("all");
   const [currentPage, setCurrentPage] = useState(1);
+
+  // Configuration state
+  const [strategy, setStrategy] = useState<string>("staggered");
+  const [batchSize, setBatchSize] = useState<number>(100);
+  const [minDelay, setMinDelay] = useState<number>(5000);
+  const [maxDelay, setMaxDelay] = useState<number>(30000);
+  const [randomizeDelay, setRandomizeDelay] = useState<boolean>(true);
+  const [maxRetries, setMaxRetries] = useState<number>(3);
+
+  // Fetch indexing configuration
+  const { data: config, isLoading: configLoading } = useQuery<IndexingConfig>({
+    queryKey: ['/api/indexing/config'],
+  });
+
+  // Fetch queue status
+  const { data: queueStatus, isLoading: queueLoading } = useQuery<{
+    pending: number;
+    lastProcessedAt: string | null;
+    isProcessing: boolean;
+  }>({
+    queryKey: ['/api/indexing/queue-status'],
+    refetchInterval: 10000, // Refresh every 10 seconds
+  });
+
+  // Update local state when config loads
+  useEffect(() => {
+    if (config) {
+      setStrategy(config.strategy);
+      setBatchSize(config.batchSize);
+      setMinDelay(config.minDelay);
+      setMaxDelay(config.maxDelay);
+      setRandomizeDelay(config.randomizeDelay);
+      setMaxRetries(config.maxRetries);
+    }
+  }, [config]);
+
+  // Update config mutation
+  const updateConfigMutation = useMutation({
+    mutationFn: async (updates: Partial<IndexingConfig>) => {
+      return await apiRequest('/api/indexing/config', {
+        method: 'PUT',
+        body: JSON.stringify(updates),
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/indexing/config'] });
+      toast({
+        title: "Configuration updated",
+        description: "Indexing strategy configuration has been saved successfully.",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Update failed",
+        description: error.message || "Failed to update configuration",
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Process queue mutation
+  const processQueueMutation = useMutation({
+    mutationFn: async () => {
+      return await apiRequest('/api/indexing/process-queue', {
+        method: 'POST',
+      });
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ['/api/indexing/queue-status'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/indexing/submissions'] });
+      toast({
+        title: "Queue processed",
+        description: `Processed ${data.processed} URLs in ${data.batches} batches.`,
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Processing failed",
+        description: error.message || "Failed to process queue",
+        variant: "destructive",
+      });
+    },
+  });
+
+  // Clear queue mutation
+  const clearQueueMutation = useMutation({
+    mutationFn: async () => {
+      return await apiRequest('/api/indexing/queue', {
+        method: 'DELETE',
+      });
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ['/api/indexing/queue-status'] });
+      toast({
+        title: "Queue cleared",
+        description: `Removed ${data.clearedCount} pending URLs from queue.`,
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Clear failed",
+        description: error.message || "Failed to clear queue",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleSaveConfig = () => {
+    updateConfigMutation.mutate({
+      strategy: strategy as any,
+      batchSize,
+      minDelay,
+      maxDelay,
+      randomizeDelay,
+      maxRetries,
+    });
+  };
 
   useEffect(() => {
     setCurrentPage(1);
@@ -58,7 +181,6 @@ export default function Indexing() {
   const { displayItems, hasMore } = paginationData;
 
   useEffect(() => {
-    // If we're on an empty page and not on page 1, go back to page 1
     if (displayItems.length === 0 && currentPage > 1 && !isLoading) {
       console.warn('[Indexing] Empty page detected, navigating back to page 1');
       setCurrentPage(1);
@@ -66,18 +188,21 @@ export default function Indexing() {
   }, [displayItems, currentPage, isLoading]);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-semibold text-foreground">Indexing History</h1>
+          <h1 className="text-2xl font-semibold text-foreground">Indexing Management</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Track all indexing submissions to search engines
+            Configure intelligent indexing strategies and monitor submission queue
           </p>
         </div>
         <Button 
           variant="outline" 
           size="sm"
-          onClick={() => refetch()}
+          onClick={() => {
+            refetch();
+            queryClient.invalidateQueries({ queryKey: ['/api/indexing/queue-status'] });
+          }}
           data-testid="button-refresh"
         >
           <RefreshCw className="h-4 w-4 mr-2" />
@@ -85,10 +210,242 @@ export default function Indexing() {
         </Button>
       </div>
 
+      {/* Configuration Section */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <Settings className="h-5 w-5 text-muted-foreground" />
+            <div>
+              <CardTitle className="text-lg font-semibold">Indexing Strategy Configuration</CardTitle>
+              <CardDescription className="mt-1">
+                Control how URLs are submitted to search engines for indexing
+              </CardDescription>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {configLoading ? (
+            <div className="space-y-4">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {/* Strategy Selector */}
+                <div className="space-y-2">
+                  <Label htmlFor="strategy">Indexing Strategy</Label>
+                  <Select value={strategy} onValueChange={setStrategy}>
+                    <SelectTrigger id="strategy" data-testid="select-strategy">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="immediate">Immediate - Submit instantly</SelectItem>
+                      <SelectItem value="staggered">Staggered - Batched with random delays</SelectItem>
+                      <SelectItem value="batched">Batched - Fixed-size batches at intervals</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    {strategy === 'immediate' && 'URLs are submitted immediately after publishing'}
+                    {strategy === 'staggered' && 'URLs are batched and submitted with random delays between batches'}
+                    {strategy === 'batched' && 'URLs are collected and submitted in fixed-size batches at regular intervals'}
+                  </p>
+                </div>
+
+                {/* Batch Size */}
+                <div className="space-y-2">
+                  <Label htmlFor="batchSize">Batch Size</Label>
+                  <Input
+                    id="batchSize"
+                    type="number"
+                    min="1"
+                    max="1000"
+                    value={batchSize}
+                    onChange={(e) => setBatchSize(parseInt(e.target.value) || 100)}
+                    data-testid="input-batch-size"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Number of URLs to submit per batch (1-1000)
+                  </p>
+                </div>
+
+                {/* Min Delay */}
+                <div className="space-y-2">
+                  <Label htmlFor="minDelay">Minimum Delay (ms)</Label>
+                  <Input
+                    id="minDelay"
+                    type="number"
+                    min="0"
+                    max="3600000"
+                    value={minDelay}
+                    onChange={(e) => setMinDelay(parseInt(e.target.value) || 5000)}
+                    disabled={strategy === 'immediate'}
+                    data-testid="input-min-delay"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Minimum delay between batches in milliseconds
+                  </p>
+                </div>
+
+                {/* Max Delay */}
+                <div className="space-y-2">
+                  <Label htmlFor="maxDelay">Maximum Delay (ms)</Label>
+                  <Input
+                    id="maxDelay"
+                    type="number"
+                    min="0"
+                    max="3600000"
+                    value={maxDelay}
+                    onChange={(e) => setMaxDelay(parseInt(e.target.value) || 30000)}
+                    disabled={strategy === 'immediate'}
+                    data-testid="input-max-delay"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Maximum delay between batches in milliseconds
+                  </p>
+                </div>
+
+                {/* Max Retries */}
+                <div className="space-y-2">
+                  <Label htmlFor="maxRetries">Maximum Retries</Label>
+                  <Input
+                    id="maxRetries"
+                    type="number"
+                    min="0"
+                    max="10"
+                    value={maxRetries}
+                    onChange={(e) => setMaxRetries(parseInt(e.target.value) || 3)}
+                    data-testid="input-max-retries"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Number of retry attempts for failed submissions (0-10)
+                  </p>
+                </div>
+
+                {/* Randomize Delay */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="randomizeDelay">Randomize Delay</Label>
+                    <Switch
+                      id="randomizeDelay"
+                      checked={randomizeDelay}
+                      onCheckedChange={setRandomizeDelay}
+                      disabled={strategy === 'immediate'}
+                      data-testid="switch-randomize-delay"
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Add random jitter to delays for more natural submission patterns
+                  </p>
+                </div>
+              </div>
+
+              <Separator />
+
+              <div className="flex justify-end">
+                <Button
+                  onClick={handleSaveConfig}
+                  disabled={updateConfigMutation.isPending}
+                  data-testid="button-save-config"
+                >
+                  {updateConfigMutation.isPending ? "Saving..." : "Save Configuration"}
+                </Button>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Queue Monitoring Section */}
+      {strategy !== 'immediate' && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Database className="h-5 w-5 text-muted-foreground" />
+                <div>
+                  <CardTitle className="text-lg font-semibold">Indexing Queue</CardTitle>
+                  <CardDescription className="mt-1">
+                    Monitor and manage pending URL submissions
+                  </CardDescription>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => processQueueMutation.mutate()}
+                  disabled={processQueueMutation.isPending || (queueStatus?.pending || 0) === 0}
+                  data-testid="button-process-queue"
+                >
+                  <Play className="h-4 w-4 mr-2" />
+                  {processQueueMutation.isPending ? "Processing..." : "Process Now"}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    if (confirm('Are you sure you want to clear all pending URLs from the queue?')) {
+                      clearQueueMutation.mutate();
+                    }
+                  }}
+                  disabled={clearQueueMutation.isPending || (queueStatus?.pending || 0) === 0}
+                  data-testid="button-clear-queue"
+                >
+                  <Trash2 className="h-4 w-4 mr-2" />
+                  Clear Queue
+                </Button>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {queueLoading ? (
+              <div className="space-y-3">
+                <Skeleton className="h-8 w-full" />
+                <Skeleton className="h-8 w-full" />
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div className="space-y-1">
+                  <p className="text-sm text-muted-foreground">Pending URLs</p>
+                  <p className="text-2xl font-semibold" data-testid="text-pending-count">
+                    {queueStatus?.pending || 0}
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm text-muted-foreground">Queue Status</p>
+                  <div>
+                    {queueStatus?.isProcessing ? (
+                      <Badge variant="default" className="bg-status-away/10 text-status-away">
+                        Processing
+                      </Badge>
+                    ) : (
+                      <Badge variant="default" className="bg-status-online/10 text-status-online">
+                        Ready
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm text-muted-foreground">Last Processed</p>
+                  <p className="text-sm font-medium" data-testid="text-last-processed">
+                    {queueStatus?.lastProcessedAt 
+                      ? new Date(queueStatus.lastProcessedAt).toLocaleString()
+                      : 'Never'}
+                  </p>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Submissions History */}
       <Card>
         <CardHeader>
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <CardTitle className="text-lg font-semibold">All Submissions</CardTitle>
+            <CardTitle className="text-lg font-semibold">Submission History</CardTitle>
             <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
               <div className="relative w-full sm:w-64">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -144,82 +501,52 @@ export default function Indexing() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-24">Status</TableHead>
+                  <TableHead className="w-24">Service</TableHead>
                   <TableHead>URL</TableHead>
-                  <TableHead>Service</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Submitted At</TableHead>
-                  <TableHead className="text-right">Response</TableHead>
+                  <TableHead className="w-40">Submitted</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {displayItems.map((submission) => {
-                  const status = statusConfig[submission.status as keyof typeof statusConfig] || statusConfig.pending;
-                  const StatusIcon = status.icon;
-                  
+                  const StatusIcon = statusConfig[submission.status as keyof typeof statusConfig].icon;
+                  const statusColor = statusConfig[submission.status as keyof typeof statusConfig].color;
+                  const statusLabel = statusConfig[submission.status as keyof typeof statusConfig].label;
+
                   return (
                     <TableRow key={submission.id} data-testid={`row-submission-${submission.id}`}>
                       <TableCell>
-                        <div className="max-w-md">
-                          <a 
-                            href={submission.url} 
-                            target="_blank" 
-                            rel="noopener noreferrer"
-                            className="text-sm font-medium hover:text-primary hover:underline truncate inline-flex items-center gap-1"
-                            data-testid={`link-url-${submission.id}`}
-                          >
-                            {submission.url}
-                            <ExternalLink className="h-3 w-3 flex-shrink-0" />
-                          </a>
-                        </div>
+                        <Badge variant="default" className={statusColor}>
+                          <StatusIcon className="h-3 w-3 mr-1" />
+                          {statusLabel}
+                        </Badge>
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" className="capitalize" data-testid={`badge-service-${submission.id}`}>
+                        <Badge variant="outline" className="capitalize">
                           {submission.service}
                         </Badge>
                       </TableCell>
-                      <TableCell>
-                        <Badge className={status.color} data-testid={`badge-status-${submission.id}`}>
-                          <StatusIcon className="h-3 w-3 mr-1" />
-                          {status.label}
-                        </Badge>
+                      <TableCell className="font-mono text-xs">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <a 
+                              href={submission.url} 
+                              target="_blank" 
+                              rel="noopener noreferrer"
+                              className="flex items-center gap-2 hover:text-primary transition-colors max-w-md truncate"
+                              data-testid={`link-url-${submission.id}`}
+                            >
+                              <span className="truncate">{submission.url}</span>
+                              <ExternalLink className="h-3 w-3 flex-shrink-0" />
+                            </a>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            <p className="max-w-sm break-all">{submission.url}</p>
+                          </TooltipContent>
+                        </Tooltip>
                       </TableCell>
-                      <TableCell className="text-sm text-muted-foreground" data-testid={`text-submitted-${submission.id}`}>
+                      <TableCell className="text-xs text-muted-foreground">
                         {new Date(submission.submittedAt).toLocaleString()}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {submission.errorMessage ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button 
-                                variant="ghost" 
-                                size="sm"
-                                data-testid={`button-error-${submission.id}`}
-                              >
-                                <AlertCircle className="h-4 w-4 text-status-busy" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent className="max-w-sm">
-                              <p className="text-xs">{submission.errorMessage}</p>
-                            </TooltipContent>
-                          </Tooltip>
-                        ) : submission.responseData ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button 
-                                variant="ghost" 
-                                size="sm"
-                                data-testid={`button-response-${submission.id}`}
-                              >
-                                <CheckCircle2 className="h-4 w-4 text-status-online" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent className="max-w-sm">
-                              <pre className="text-xs">{JSON.stringify(submission.responseData, null, 2)}</pre>
-                            </TooltipContent>
-                          </Tooltip>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">No response</span>
-                        )}
                       </TableCell>
                     </TableRow>
                   );
@@ -227,24 +554,19 @@ export default function Indexing() {
               </TableBody>
             </Table>
           ) : (
-            <div className="text-center py-16">
-              <Database className="h-16 w-16 text-muted-foreground mx-auto mb-4" />
-              <h3 className="text-lg font-semibold mb-2">
-                {searchQuery || statusFilter !== "all" || serviceFilter !== "all" 
-                  ? "No matching submissions" 
-                  : "No indexing submissions yet"}
-              </h3>
-              <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                {searchQuery || statusFilter !== "all" || serviceFilter !== "all"
-                  ? "Try adjusting your filters to see more results."
-                  : "Indexing submissions will appear here once URLs are submitted to search engines."}
-              </p>
+            <div className="text-center py-12 text-muted-foreground">
+              <Database className="h-12 w-12 mx-auto mb-4 opacity-20" />
+              <p className="text-sm">No indexing submissions found</p>
+              {(statusFilter !== 'all' || serviceFilter !== 'all' || searchQuery) && (
+                <p className="text-xs mt-2">Try adjusting your filters</p>
+              )}
             </div>
           )}
 
-          {!isLoading && displayItems.length > 0 && (
-            <div className="flex items-center justify-between mt-6 pt-4 border-t">
-              <div className="text-sm text-muted-foreground" data-testid="text-page-number">
+          {/* Pagination */}
+          {displayItems.length > 0 && (
+            <div className="flex items-center justify-between pt-4 border-t">
+              <div className="text-sm text-muted-foreground">
                 Page {currentPage}
               </div>
               <div className="flex gap-2">

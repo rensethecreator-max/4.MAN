@@ -5,6 +5,11 @@ import {
   contentItems, 
   publishJobs,
   indexingSubmissions,
+  safetyChecks,
+  publishingPatterns,
+  rssPings,
+  indexingConfig,
+  pendingIndexUrls,
   type Engine, 
   type InsertEngine,
   type Domain,
@@ -17,11 +22,22 @@ import {
   type InsertPublishJob,
   type IndexingSubmission,
   type InsertIndexingSubmission,
+  type SafetyCheck,
+  type InsertSafetyCheck,
+  type PublishingPattern,
+  type InsertPublishingPattern,
+  type RssPing,
+  type InsertRssPing,
+  type IndexingConfig,
+  type InsertIndexingConfig,
+  type PendingIndexUrl,
+  type InsertPendingIndexUrl,
   type DashboardStats,
   type PublishedContent,
+  type FleetHealthMetrics,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and, sql, isNotNull, like } from "drizzle-orm";
+import { eq, desc, and, sql, isNotNull, like, inArray } from "drizzle-orm";
 import { enqueueJob } from "./queue/publish-queue";
 import { isQueueEnabled } from "./queue/config";
 
@@ -30,7 +46,10 @@ export interface IStorage {
   getAllEngines(): Promise<Engine[]>;
   getEngine(id: string): Promise<Engine | undefined>;
   createEngine(engine: InsertEngine): Promise<Engine>;
+  createEngines(engines: InsertEngine[]): Promise<Engine[]>;
   updateEngine(id: string, updates: Partial<InsertEngine>): Promise<Engine | undefined>;
+  updateEngines(ids: string[], updates: Partial<InsertEngine>): Promise<number>;
+  deleteEngines(ids: string[]): Promise<number>;
   incrementEnginePosts(id: string): Promise<void>;
   incrementEngineErrors(id: string): Promise<void>;
   resetDailyPostCounts(): Promise<void>;
@@ -40,6 +59,8 @@ export interface IStorage {
   getDomain(id: string): Promise<Domain | undefined>;
   createDomain(domain: InsertDomain): Promise<Domain>;
   updateDomain(id: string, updates: Partial<InsertDomain>): Promise<Domain | undefined>;
+  updateDomains(ids: string[], updates: Partial<InsertDomain>): Promise<number>;
+  deleteDomains(ids: string[]): Promise<number>;
 
   // Campaigns
   getAllCampaigns(): Promise<Campaign[]>;
@@ -64,6 +85,7 @@ export interface IStorage {
 
   // Stats
   getDashboardStats(): Promise<DashboardStats>;
+  getFleetHealthMetrics(): Promise<FleetHealthMetrics>;
 
   // Health & Automation
   checkEngineHealth(engineId: string): Promise<void>;
@@ -77,6 +99,45 @@ export interface IStorage {
   // Re-indexing
   getSuccessfulPublishJobsForContent(contentItemId: string): Promise<PublishJob[]>;
   getSuccessfulPublishJobsForCampaign(campaignId: string): Promise<PublishJob[]>;
+
+  // Risk Scoring
+  calculateEngineRiskScore(engineId: string): Promise<number>;
+  calculateDomainRiskScore(domainId: string): Promise<number>;
+  updateEngineRiskScore(engineId: string, score: number): Promise<void>;
+  updateDomainRiskScore(domainId: string, score: number): Promise<void>;
+
+  // Safety Checks
+  createSafetyCheck(check: InsertSafetyCheck): Promise<SafetyCheck>;
+  getSafetyChecksForContent(contentItemId: string): Promise<SafetyCheck[]>;
+  getSafetyChecksForCampaign(campaignId: string): Promise<SafetyCheck[]>;
+  getAllSafetyChecks(filters?: { severity?: string; checkType?: string; passed?: boolean; limit?: number }): Promise<SafetyCheck[]>;
+
+  // Publishing Patterns
+  createPublishingPattern(pattern: InsertPublishingPattern): Promise<PublishingPattern>;
+  getPatternsByEngine(engineId: string): Promise<PublishingPattern[]>;
+  getPatternsByCampaign(campaignId: string): Promise<PublishingPattern[]>;
+  getAnomalousPatterns(threshold: number): Promise<PublishingPattern[]>;
+  getAllPatterns(filters?: { timeWindow?: string; patternType?: string; limit?: number }): Promise<PublishingPattern[]>;
+  getJobsForEngineInTimeWindow(engineId: string, startDate: Date, endDate: Date): Promise<PublishJob[]>;
+  getJobsForCampaignInTimeWindow(campaignId: string, startDate: Date, endDate: Date): Promise<PublishJob[]>;
+
+  // RSS Pings
+  createRssPing(ping: InsertRssPing): Promise<RssPing>;
+  getRssPingsForJob(publishJobId: string): Promise<RssPing[]>;
+  getRecentRssPings(limit: number): Promise<RssPing[]>;
+  getAllRssPings(filters?: { service?: string; status?: string; limit?: number }): Promise<RssPing[]>;
+
+  // Indexing Configuration
+  getIndexingConfig(): Promise<IndexingConfig>;
+  updateIndexingConfig(config: Partial<InsertIndexingConfig>): Promise<IndexingConfig>;
+
+  // Pending Index URLs (Queue)
+  addPendingIndexUrl(data: InsertPendingIndexUrl): Promise<PendingIndexUrl>;
+  getPendingIndexUrls(limit: number): Promise<PendingIndexUrl[]>;
+  getPendingIndexUrlsCount(): Promise<number>;
+  removePendingIndexUrl(id: string): Promise<void>;
+  updatePendingIndexUrl(id: string, data: Partial<PendingIndexUrl>): Promise<void>;
+  clearPendingIndexUrls(): Promise<number>;
 }
 
 /**
@@ -115,6 +176,13 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
     return created;
   }
 
+  async createEngines(engineList: InsertEngine[]): Promise<Engine[]> {
+    return await db.transaction(async (tx) => {
+      const created = await tx.insert(engines).values(engineList).returning();
+      return created;
+    });
+  }
+
   async updateEngine(id: string, updates: Partial<InsertEngine>): Promise<Engine | undefined> {
     const [updated] = await db
       .update(engines)
@@ -122,6 +190,25 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
       .where(eq(engines.id, id))
       .returning();
     return updated || undefined;
+  }
+
+  async updateEngines(ids: string[], updates: Partial<InsertEngine>): Promise<number> {
+    if (ids.length === 0) return 0;
+    const result = await db
+      .update(engines)
+      .set(updates)
+      .where(inArray(engines.id, ids))
+      .returning();
+    return result.length;
+  }
+
+  async deleteEngines(ids: string[]): Promise<number> {
+    if (ids.length === 0) return 0;
+    const result = await db
+      .delete(engines)
+      .where(inArray(engines.id, ids))
+      .returning();
+    return result.length;
   }
 
   async incrementEnginePosts(id: string): Promise<void> {
@@ -167,6 +254,25 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
       .where(eq(domains.id, id))
       .returning();
     return updated || undefined;
+  }
+
+  async updateDomains(ids: string[], updates: Partial<InsertDomain>): Promise<number> {
+    if (ids.length === 0) return 0;
+    const result = await db
+      .update(domains)
+      .set(updates)
+      .where(inArray(domains.id, ids))
+      .returning();
+    return result.length;
+  }
+
+  async deleteDomains(ids: string[]): Promise<number> {
+    if (ids.length === 0) return 0;
+    const result = await db
+      .delete(domains)
+      .where(inArray(domains.id, ids))
+      .returning();
+    return result.length;
   }
 
   // Campaigns
@@ -470,6 +576,181 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
     };
   }
 
+  async getFleetHealthMetrics(): Promise<FleetHealthMetrics> {
+    // 1. Total engines by status
+    const allEngines = await db.select().from(engines);
+    const activeCount = allEngines.filter(e => e.isActive).length;
+    const pausedCount = allEngines.filter(e => !e.isActive && e.errorCount === 0).length;
+    const disabledCount = allEngines.filter(e => !e.isActive && e.errorCount > 0).length;
+
+    // 2. Today's job statistics (jobs from last 24 hours)
+    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const todayJobs = await db
+      .select()
+      .from(publishJobs)
+      .where(sql`${publishJobs.createdAt} >= ${oneDayAgo}`);
+    
+    const totalPublishes = todayJobs.length;
+    const successful = todayJobs.filter(j => j.status === 'success').length;
+    const failed = todayJobs.filter(j => j.status === 'failed').length;
+    const successRate = totalPublishes > 0 ? (successful / totalPublishes) * 100 : 0;
+
+    // 3. Engines approaching limits (>80% of daily limit)
+    const approachingLimits = allEngines
+      .filter(e => {
+        const usagePercent = (e.postsToday / e.maxDailyPosts) * 100;
+        return usagePercent > 80 && e.isActive;
+      })
+      .map(e => ({
+        engineId: e.id,
+        name: e.name,
+        usage: e.postsToday,
+        limit: e.maxDailyPosts,
+        usagePercent: (e.postsToday / e.maxDailyPosts) * 100,
+      }))
+      .sort((a, b) => b.usagePercent - a.usagePercent);
+
+    // 4. Engines with recent failures (errorCount > 5)
+    const recentFailures = allEngines
+      .filter(e => e.errorCount > 5)
+      .map(e => ({
+        engineId: e.id,
+        name: e.name,
+        failureCount: e.errorCount,
+      }))
+      .sort((a, b) => b.failureCount - a.failureCount);
+
+    // 5. Performance by platform - aggregate jobs by engine type
+    const jobsByEngineResult = await db
+      .select({
+        engineId: publishJobs.engineId,
+        status: publishJobs.status,
+        count: sql<number>`count(*)`,
+      })
+      .from(publishJobs)
+      .groupBy(publishJobs.engineId, publishJobs.status);
+
+    // Map engine IDs to types
+    const engineTypes = new Map(allEngines.map(e => [e.id, e.type]));
+    const platformStats: Record<string, { total: number; success: number; rate: number }> = {};
+
+    for (const row of jobsByEngineResult) {
+      if (!row.engineId) continue;
+      
+      const platform = engineTypes.get(row.engineId) || 'unknown';
+      if (!platformStats[platform]) {
+        platformStats[platform] = { total: 0, success: 0, rate: 0 };
+      }
+      
+      const count = Number(row.count);
+      platformStats[platform].total += count;
+      if (row.status === 'success') {
+        platformStats[platform].success += count;
+      }
+    }
+
+    // Calculate success rates for platforms
+    for (const platform in platformStats) {
+      const stats = platformStats[platform];
+      stats.rate = stats.total > 0 ? (stats.success / stats.total) * 100 : 0;
+    }
+
+    // 6. Top performers - engines with best success rates (min 10 jobs)
+    const engineJobStats = await db
+      .select({
+        engineId: publishJobs.engineId,
+        total: sql<number>`count(*)`,
+        successful: sql<number>`count(*) filter (where ${publishJobs.status} = 'success')`,
+      })
+      .from(publishJobs)
+      .groupBy(publishJobs.engineId);
+
+    const topPerformers = engineJobStats
+      .map(stat => {
+        if (!stat.engineId) return null;
+        const engine = allEngines.find(e => e.id === stat.engineId);
+        if (!engine) return null;
+        
+        const totalJobs = Number(stat.total);
+        const successfulJobs = Number(stat.successful);
+        const successRate = totalJobs > 0 ? (successfulJobs / totalJobs) * 100 : 0;
+        
+        return {
+          id: engine.id,
+          name: engine.name,
+          platform: engine.type,
+          successRate,
+          totalJobs,
+        };
+      })
+      .filter(e => e !== null && e.totalJobs >= 10)
+      .sort((a, b) => b!.successRate - a!.successRate)
+      .slice(0, 10) as Array<{
+        id: string;
+        name: string;
+        platform: string;
+        successRate: number;
+        totalJobs: number;
+      }>;
+
+    // 7. Problem engines - engines with low success rates or high recent failures
+    const problemEngines = engineJobStats
+      .map(stat => {
+        if (!stat.engineId) return null;
+        const engine = allEngines.find(e => e.id === stat.engineId);
+        if (!engine) return null;
+        
+        const totalJobs = Number(stat.total);
+        const successfulJobs = Number(stat.successful);
+        const successRate = totalJobs > 0 ? (successfulJobs / totalJobs) * 100 : 0;
+        
+        return {
+          id: engine.id,
+          name: engine.name,
+          platform: engine.type,
+          successRate,
+          recentFailures: engine.errorCount,
+          totalJobs,
+        };
+      })
+      .filter(e => e !== null && e.totalJobs >= 5 && (e.successRate < 80 || e.recentFailures > 5))
+      .sort((a, b) => {
+        // Sort by worst success rate first, then by failure count
+        if (Math.abs(a!.successRate - b!.successRate) > 5) {
+          return a!.successRate - b!.successRate;
+        }
+        return b!.recentFailures - a!.recentFailures;
+      })
+      .slice(0, 10) as Array<{
+        id: string;
+        name: string;
+        platform: string;
+        successRate: number;
+        recentFailures: number;
+      }>;
+
+    return {
+      totalEngines: {
+        active: activeCount,
+        paused: pausedCount,
+        disabled: disabledCount,
+      },
+      todayStats: {
+        totalPublishes,
+        successful,
+        failed,
+        successRate,
+      },
+      engineHealth: {
+        approachingLimits,
+        recentFailures,
+      },
+      performanceByPlatform: platformStats,
+      topPerformers,
+      problemEngines,
+    };
+  }
+
   // Health & Automation
   async checkEngineHealth(engineId: string): Promise<void> {
     const engine = await this.getEngine(engineId);
@@ -722,6 +1003,393 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
         )
       )
       .orderBy(desc(publishJobs.completedAt));
+  }
+
+  // Risk Scoring
+  async calculateEngineRiskScore(engineId: string): Promise<number> {
+    const engine = await this.getEngine(engineId);
+    if (!engine) {
+      return 0;
+    }
+
+    const recentJobs = await db
+      .select()
+      .from(publishJobs)
+      .where(eq(publishJobs.engineId, engineId))
+      .orderBy(desc(publishJobs.createdAt))
+      .limit(100);
+
+    if (recentJobs.length === 0) {
+      return 0;
+    }
+
+    const failedJobs = recentJobs.filter(j => j.status === "failed");
+    const failureRate = failedJobs.length / recentJobs.length;
+
+    let failureScore = 0;
+    if (failureRate > 0.5) {
+      failureScore = 60;
+    } else if (failureRate > 0.2) {
+      failureScore = 40;
+    } else if (failureRate > 0.05) {
+      failureScore = 20;
+    }
+
+    const velocityPercent = engine.postsToday / engine.maxDailyPosts;
+    let velocityScore = 0;
+    if (velocityPercent >= 0.9) {
+      velocityScore = 30;
+    } else if (velocityPercent >= 0.8) {
+      velocityScore = 20;
+    }
+
+    let consecutiveFailures = 0;
+    for (const job of recentJobs) {
+      if (job.status === "failed") {
+        consecutiveFailures++;
+      } else if (job.status === "success") {
+        break;
+      }
+    }
+
+    let consecutiveScore = 0;
+    if (consecutiveFailures >= 5) {
+      consecutiveScore = 45;
+    } else if (consecutiveFailures >= 3) {
+      consecutiveScore = 30;
+    } else if (consecutiveFailures >= 1) {
+      consecutiveScore = 10;
+    }
+
+    const totalScore = Math.round(
+      failureScore * 0.4 +
+      velocityScore * 0.3 +
+      consecutiveScore * 0.3
+    );
+
+    return Math.min(100, Math.max(0, totalScore));
+  }
+
+  async calculateDomainRiskScore(domainId: string): Promise<number> {
+    const domain = await this.getDomain(domainId);
+    if (!domain) {
+      return 0;
+    }
+
+    const domainJobs = await db
+      .select()
+      .from(publishJobs)
+      .where(eq(publishJobs.domainId, domainId))
+      .orderBy(desc(publishJobs.createdAt))
+      .limit(100);
+
+    if (domainJobs.length === 0) {
+      return 0;
+    }
+
+    const successJobs = domainJobs.filter(j => j.status === "success");
+    const successRate = successJobs.length / domainJobs.length;
+    const successScore = Math.round((1 - successRate) * 60);
+
+    const lastSuccessJob = successJobs[0];
+    let timeSinceLastSuccess = 0;
+    if (lastSuccessJob && lastSuccessJob.completedAt) {
+      const hoursSince = (Date.now() - new Date(lastSuccessJob.completedAt).getTime()) / (1000 * 60 * 60);
+      if (hoursSince > 168) {
+        timeSinceLastSuccess = 30;
+      } else if (hoursSince > 72) {
+        timeSinceLastSuccess = 20;
+      } else if (hoursSince > 24) {
+        timeSinceLastSuccess = 10;
+      }
+    } else if (domainJobs.length > 0) {
+      timeSinceLastSuccess = 30;
+    }
+
+    const enginesUsingDomain = await db
+      .select()
+      .from(domains)
+      .where(eq(domains.domain, domain.domain));
+    
+    const engineCountScore = enginesUsingDomain.length > 5 ? 10 : 0;
+
+    const totalScore = Math.round(
+      successScore * 0.6 +
+      timeSinceLastSuccess * 0.3 +
+      engineCountScore * 0.1
+    );
+
+    return Math.min(100, Math.max(0, totalScore));
+  }
+
+  async updateEngineRiskScore(engineId: string, score: number): Promise<void> {
+    await db
+      .update(engines)
+      .set({ riskScore: score })
+      .where(eq(engines.id, engineId));
+  }
+
+  async updateDomainRiskScore(domainId: string, score: number): Promise<void> {
+    await db
+      .update(domains)
+      .set({ riskScore: score })
+      .where(eq(domains.id, domainId));
+  }
+
+  // Safety Checks
+  async createSafetyCheck(check: InsertSafetyCheck): Promise<SafetyCheck> {
+    const [created] = await db.insert(safetyChecks).values(check).returning();
+    return created;
+  }
+
+  async getSafetyChecksForContent(contentItemId: string): Promise<SafetyCheck[]> {
+    return await db
+      .select()
+      .from(safetyChecks)
+      .where(eq(safetyChecks.contentItemId, contentItemId))
+      .orderBy(desc(safetyChecks.checkedAt));
+  }
+
+  async getSafetyChecksForCampaign(campaignId: string): Promise<SafetyCheck[]> {
+    return await db
+      .select()
+      .from(safetyChecks)
+      .where(eq(safetyChecks.campaignId, campaignId))
+      .orderBy(desc(safetyChecks.checkedAt));
+  }
+
+  async getAllSafetyChecks(filters?: { severity?: string; checkType?: string; passed?: boolean; limit?: number }): Promise<SafetyCheck[]> {
+    let query = db.select().from(safetyChecks);
+
+    const conditions = [];
+    if (filters?.severity) {
+      conditions.push(eq(safetyChecks.severity, filters.severity));
+    }
+    if (filters?.checkType) {
+      conditions.push(eq(safetyChecks.checkType, filters.checkType));
+    }
+    if (filters?.passed !== undefined) {
+      conditions.push(eq(safetyChecks.passed, filters.passed));
+    }
+
+    if (conditions.length > 0) {
+      query = query.where(and(...conditions)) as any;
+    }
+
+    query = query.orderBy(desc(safetyChecks.checkedAt)) as any;
+
+    if (filters?.limit) {
+      query = query.limit(filters.limit) as any;
+    }
+
+    return await query;
+  }
+
+  // Publishing Patterns
+  async createPublishingPattern(pattern: InsertPublishingPattern): Promise<PublishingPattern> {
+    const [created] = await db.insert(publishingPatterns).values(pattern).returning();
+    return created;
+  }
+
+  async getPatternsByEngine(engineId: string): Promise<PublishingPattern[]> {
+    return await db
+      .select()
+      .from(publishingPatterns)
+      .where(eq(publishingPatterns.engineId, engineId))
+      .orderBy(desc(publishingPatterns.detectedAt));
+  }
+
+  async getPatternsByCampaign(campaignId: string): Promise<PublishingPattern[]> {
+    return await db
+      .select()
+      .from(publishingPatterns)
+      .where(eq(publishingPatterns.campaignId, campaignId))
+      .orderBy(desc(publishingPatterns.detectedAt));
+  }
+
+  async getAnomalousPatterns(threshold: number): Promise<PublishingPattern[]> {
+    return await db
+      .select()
+      .from(publishingPatterns)
+      .where(sql`${publishingPatterns.anomalyScore} >= ${threshold}`)
+      .orderBy(desc(publishingPatterns.anomalyScore));
+  }
+
+  async getAllPatterns(filters?: { timeWindow?: string; patternType?: string; limit?: number }): Promise<PublishingPattern[]> {
+    let query = db.select().from(publishingPatterns);
+
+    const conditions = [];
+    if (filters?.timeWindow) {
+      conditions.push(eq(publishingPatterns.timeWindow, filters.timeWindow));
+    }
+    if (filters?.patternType) {
+      conditions.push(eq(publishingPatterns.patternType, filters.patternType));
+    }
+
+    if (conditions.length > 0) {
+      query = query.where(and(...conditions)) as any;
+    }
+
+    query = query.orderBy(desc(publishingPatterns.detectedAt)) as any;
+
+    if (filters?.limit) {
+      query = query.limit(filters.limit) as any;
+    }
+
+    return await query;
+  }
+
+  async getJobsForEngineInTimeWindow(engineId: string, startDate: Date, endDate: Date): Promise<PublishJob[]> {
+    return await db
+      .select()
+      .from(publishJobs)
+      .where(
+        and(
+          eq(publishJobs.engineId, engineId),
+          sql`${publishJobs.createdAt} >= ${startDate}`,
+          sql`${publishJobs.createdAt} <= ${endDate}`
+        )
+      )
+      .orderBy(publishJobs.createdAt);
+  }
+
+  async getJobsForCampaignInTimeWindow(campaignId: string, startDate: Date, endDate: Date): Promise<PublishJob[]> {
+    return await db
+      .select()
+      .from(publishJobs)
+      .innerJoin(contentItems, eq(publishJobs.contentItemId, contentItems.id))
+      .where(
+        and(
+          eq(contentItems.campaignId, campaignId),
+          sql`${publishJobs.createdAt} >= ${startDate}`,
+          sql`${publishJobs.createdAt} <= ${endDate}`
+        )
+      )
+      .orderBy(publishJobs.createdAt)
+      .then(results => results.map(r => r.publish_jobs));
+  }
+
+  // RSS Pings
+  async createRssPing(ping: InsertRssPing): Promise<RssPing> {
+    const [created] = await db.insert(rssPings).values(ping).returning();
+    return created;
+  }
+
+  async getRssPingsForJob(publishJobId: string): Promise<RssPing[]> {
+    return await db
+      .select()
+      .from(rssPings)
+      .where(eq(rssPings.publishJobId, publishJobId))
+      .orderBy(desc(rssPings.pingedAt));
+  }
+
+  async getRecentRssPings(limit: number): Promise<RssPing[]> {
+    return await db
+      .select()
+      .from(rssPings)
+      .orderBy(desc(rssPings.pingedAt))
+      .limit(limit);
+  }
+
+  async getAllRssPings(filters?: { service?: string; status?: string; limit?: number }): Promise<RssPing[]> {
+    let query = db.select().from(rssPings);
+
+    const conditions = [];
+    if (filters?.service) {
+      conditions.push(eq(rssPings.service, filters.service));
+    }
+    if (filters?.status) {
+      conditions.push(eq(rssPings.status, filters.status));
+    }
+
+    if (conditions.length > 0) {
+      query = query.where(and(...conditions)) as any;
+    }
+
+    query = query.orderBy(desc(rssPings.pingedAt)) as any;
+
+    if (filters?.limit) {
+      query = query.limit(filters.limit) as any;
+    }
+
+    return await query;
+  }
+
+  // Indexing Configuration
+  async getIndexingConfig(): Promise<IndexingConfig> {
+    // Get the config record (should be only one)
+    const configs = await db.select().from(indexingConfig).limit(1);
+    
+    if (configs.length > 0) {
+      return configs[0];
+    }
+    
+    // No config exists, create default
+    const defaultConfig: InsertIndexingConfig = {
+      strategy: 'staggered',
+      batchSize: 100,
+      minDelay: 5000,
+      maxDelay: 30000,
+      randomizeDelay: true,
+      maxRetries: 3,
+    };
+    
+    const [created] = await db.insert(indexingConfig).values(defaultConfig).returning();
+    return created;
+  }
+
+  async updateIndexingConfig(updates: Partial<InsertIndexingConfig>): Promise<IndexingConfig> {
+    // Get existing config
+    const existing = await this.getIndexingConfig();
+    
+    // Update it
+    const [updated] = await db
+      .update(indexingConfig)
+      .set({
+        ...updates,
+        updatedAt: new Date(),
+      })
+      .where(eq(indexingConfig.id, existing.id))
+      .returning();
+    
+    return updated;
+  }
+
+  // Pending Index URLs (Queue)
+  async addPendingIndexUrl(data: InsertPendingIndexUrl): Promise<PendingIndexUrl> {
+    const [created] = await db.insert(pendingIndexUrls).values(data).returning();
+    return created;
+  }
+
+  async getPendingIndexUrls(limit: number): Promise<PendingIndexUrl[]> {
+    return await db
+      .select()
+      .from(pendingIndexUrls)
+      .orderBy(desc(pendingIndexUrls.priority), pendingIndexUrls.createdAt)
+      .limit(limit);
+  }
+
+  async getPendingIndexUrlsCount(): Promise<number> {
+    const result = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(pendingIndexUrls);
+    return Number(result[0]?.count || 0);
+  }
+
+  async removePendingIndexUrl(id: string): Promise<void> {
+    await db.delete(pendingIndexUrls).where(eq(pendingIndexUrls.id, id));
+  }
+
+  async updatePendingIndexUrl(id: string, data: Partial<PendingIndexUrl>): Promise<void> {
+    await db
+      .update(pendingIndexUrls)
+      .set(data)
+      .where(eq(pendingIndexUrls.id, id));
+  }
+
+  async clearPendingIndexUrls(): Promise<number> {
+    const result = await db.delete(pendingIndexUrls).returning();
+    return result.length;
   }
 }
 

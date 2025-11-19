@@ -1,4 +1,4 @@
-import { LayoutDashboard, Server, Globe, FolderKanban, FileText, Activity, Search } from "lucide-react";
+import { LayoutDashboard, Server, Globe, FolderKanban, FileText, Activity, Search, BarChart3, Shield, TrendingUp, Rss } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -19,6 +19,11 @@ const menuItems = [
     title: "Dashboard",
     url: "/",
     icon: LayoutDashboard,
+  },
+  {
+    title: "Fleet Health",
+    url: "/fleet-health",
+    icon: BarChart3,
   },
   {
     title: "Engines",
@@ -49,6 +54,21 @@ const menuItems = [
     title: "Indexing",
     url: "/indexing",
     icon: Search,
+  },
+  {
+    title: "RSS Pings",
+    url: "/rss-pings",
+    icon: Rss,
+  },
+  {
+    title: "Safety Checks",
+    url: "/safety-checks",
+    icon: Shield,
+  },
+  {
+    title: "Patterns",
+    url: "/patterns",
+    icon: TrendingUp,
   },
 ];
 

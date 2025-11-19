@@ -5,6 +5,9 @@ import { engines, contentItems, domains, campaigns } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import { IndexNowClient } from "./indexing/indexnow-client";
 import { indexingConfig, type IndexingProvider } from "./indexing/config";
+import { indexingQueue } from "./indexing/indexing-queue";
+import { pingMultipleServices, constructFeedUrl, extractBlogInfo } from "./rss/pinger-client";
+import type { RssPingService } from "@shared/schema";
 
 const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 1000; // 1 second
@@ -274,32 +277,115 @@ export async function processPublishJob(jobId: string): Promise<void> {
           // Update campaign status
           await storage.updateCampaignStatus(contentItem.campaignId);
 
+          // Auto-update risk scores (fire-and-forget to avoid blocking job completion)
+          storage.calculateEngineRiskScore(engine.id)
+            .then(score => storage.updateEngineRiskScore(engine.id, score))
+            .catch(err => console.error(`[JobProcessor] Failed to update engine risk score:`, err));
+          
+          if (job.domainId) {
+            storage.calculateDomainRiskScore(job.domainId)
+              .then(score => storage.updateDomainRiskScore(job.domainId!, score))
+              .catch(err => console.error(`[JobProcessor] Failed to update domain risk score:`, err));
+          }
+
           // Auto-submit to IndexNow if enabled and publishedUrl exists (completely fire-and-forget)
           const autoIndexingEnabled = process.env.AUTO_INDEXING_ENABLED !== 'false';
           
           if (indexingConfig.enabled && autoIndexingEnabled && normalizedUrl) {
-            console.log(`[JobProcessor] Auto-indexing enabled - submitting ${normalizedUrl} to IndexNow`);
-            
-            // Fire-and-forget: create submission and submit to IndexNow asynchronously
-            // Using .then() instead of await ensures job success is never blocked by indexing
-            indexingStorage.createIndexingSubmission({
-              publishJobId: jobId,
-              url: normalizedUrl,
-              service: indexingConfig.defaultProvider,
-              status: 'pending',
-            })
-            .then(submission => {
-              // Submit to IndexNow API (non-blocking)
-              submitToIndexNow(normalizedUrl, submission.id, indexingConfig.defaultProvider).catch(err => {
-                console.error(`[JobProcessor] IndexNow submission failed for ${normalizedUrl}:`, err);
+            // Get indexing strategy configuration (fire-and-forget)
+            storage.getIndexingConfig()
+              .then(async (config) => {
+                if (config.strategy === 'immediate') {
+                  // Immediate indexing - submit now (original behavior)
+                  console.log(`[JobProcessor] Auto-indexing (immediate) - submitting ${normalizedUrl} to IndexNow`);
+                  
+                  // Create submission and submit to IndexNow asynchronously
+                  indexingStorage.createIndexingSubmission({
+                    publishJobId: jobId,
+                    url: normalizedUrl,
+                    service: indexingConfig.defaultProvider,
+                    status: 'pending',
+                  })
+                  .then(submission => {
+                    // Submit to IndexNow API (non-blocking)
+                    submitToIndexNow(normalizedUrl, submission.id, indexingConfig.defaultProvider).catch(err => {
+                      console.error(`[JobProcessor] IndexNow submission failed for ${normalizedUrl}:`, err);
+                    });
+                  })
+                  .catch(error => {
+                    console.error(`[JobProcessor] Failed to create indexing submission for ${normalizedUrl}:`, error);
+                  });
+                } else {
+                  // Staggered or batched - add to queue
+                  console.log(`[JobProcessor] Auto-indexing (${config.strategy}) - adding ${normalizedUrl} to queue`);
+                  
+                  await indexingQueue.addUrls([normalizedUrl], [jobId]);
+                  console.log(`[JobProcessor] Added ${normalizedUrl} to indexing queue`);
+                }
+              })
+              .catch(error => {
+                console.error(`[JobProcessor] Failed to get indexing config, skipping auto-indexing:`, error);
               });
-            })
-            .catch(error => {
-              console.error(`[JobProcessor] Failed to create indexing submission for ${normalizedUrl}:`, error);
-              // Indexing failure never affects job status
-            });
           } else if (!autoIndexingEnabled) {
             console.log(`[JobProcessor] Auto-indexing disabled - skipping IndexNow submission for ${normalizedUrl}`);
+          }
+
+          // Auto-ping RSS aggregators if enabled (completely fire-and-forget)
+          const autoPingEnabled = process.env.AUTO_RSS_PING_ENABLED !== 'false';
+          
+          if (autoPingEnabled && normalizedUrl) {
+            console.log(`[JobProcessor] Auto-ping enabled - pinging RSS aggregators for ${normalizedUrl}`);
+            
+            // Check engine authJson for RSS configuration
+            let servicesToPing: RssPingService[] = ['pingomatic', 'google', 'bing'];
+            let feedUrlPattern: string | undefined;
+            
+            if (engine.authJson && typeof engine.authJson === 'object' && 'rss' in engine.authJson) {
+              const rssConfig = (engine.authJson as any).rss;
+              if (rssConfig.autoPing === false) {
+                console.log(`[JobProcessor] Auto-ping disabled for engine ${engine.id} - skipping RSS ping`);
+                return; // Exit early, don't ping
+              }
+              if (Array.isArray(rssConfig.services)) {
+                servicesToPing = rssConfig.services;
+              }
+              if (typeof rssConfig.feedUrlPattern === 'string') {
+                feedUrlPattern = rssConfig.feedUrlPattern;
+              }
+            }
+            
+            // Construct feed URL and blog info
+            const feedUrl = constructFeedUrl(normalizedUrl, feedUrlPattern);
+            const { blogName, blogUrl } = extractBlogInfo(normalizedUrl);
+            
+            // Fire-and-forget: ping RSS services asynchronously
+            // Using .then() instead of await ensures job success is never blocked by RSS pinging
+            pingMultipleServices(servicesToPing, feedUrl, blogName, blogUrl)
+              .then(results => {
+                // Store all ping results in database
+                return Promise.all(
+                  results.map(result =>
+                    storage.createRssPing({
+                      publishJobId: jobId,
+                      service: result.service as RssPingService,
+                      feedUrl,
+                      status: result.success ? 'success' : 'failed',
+                      responseData: result.responseData || null,
+                      errorMessage: result.errorMessage || null,
+                    })
+                  )
+                );
+              })
+              .then(storedPings => {
+                const successCount = storedPings.filter(p => p.status === 'success').length;
+                console.log(`[JobProcessor] RSS ping results: ${successCount}/${storedPings.length} successful for ${normalizedUrl}`);
+              })
+              .catch(error => {
+                console.error(`[JobProcessor] RSS ping failed for ${normalizedUrl}:`, error);
+                // RSS ping failure never affects job status
+              });
+          } else if (!autoPingEnabled) {
+            console.log(`[JobProcessor] Auto-ping disabled - skipping RSS ping for ${normalizedUrl}`);
           }
 
           return;
@@ -344,4 +430,15 @@ export async function processPublishJob(jobId: string): Promise<void> {
 
   // Update campaign status
   await storage.updateCampaignStatus(contentItem.campaignId);
+
+  // Auto-update risk scores after failure (fire-and-forget)
+  storage.calculateEngineRiskScore(engine.id)
+    .then(score => storage.updateEngineRiskScore(engine.id, score))
+    .catch(err => console.error(`[JobProcessor] Failed to update engine risk score:`, err));
+  
+  if (job.domainId) {
+    storage.calculateDomainRiskScore(job.domainId)
+      .then(score => storage.updateDomainRiskScore(job.domainId!, score))
+      .catch(err => console.error(`[JobProcessor] Failed to update domain risk score:`, err));
+  }
 }

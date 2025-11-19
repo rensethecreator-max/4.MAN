@@ -4,6 +4,8 @@ import { setupVite, serveStatic, log } from "./vite";
 import { startWorker, stopWorker } from "./queue/worker";
 import { closeRedisConnections } from "./queue/config";
 import { closeQueue } from "./queue/publish-queue";
+import { indexingQueue } from "./indexing/indexing-queue";
+import { storage } from "./storage";
 
 const app = express();
 
@@ -100,10 +102,46 @@ app.use((req, res, next) => {
     log("[Server] Ready to accept requests");
   });
 
+  // Start background indexing queue processor
+  // Process queue every 5 minutes if strategy is not immediate
+  let queueProcessorInterval: NodeJS.Timeout | null = null;
+  
+  const startQueueProcessor = () => {
+    log("[IndexingQueue] Starting background queue processor...");
+    
+    queueProcessorInterval = setInterval(async () => {
+      try {
+        const config = await storage.getIndexingConfig();
+        
+        if (config.strategy !== 'immediate') {
+          log(`[IndexingQueue] Processing batch (strategy: ${config.strategy})`);
+          const processed = await indexingQueue.processBatch();
+          
+          if (processed > 0) {
+            log(`[IndexingQueue] Processed ${processed} URLs from queue`);
+          }
+        }
+      } catch (error) {
+        console.error('[IndexingQueue] Background processor error:', error);
+      }
+    }, 5 * 60 * 1000); // Every 5 minutes
+    
+    log("[IndexingQueue] Background queue processor started (5 minute interval)");
+  };
+
+  // Start the processor after a short delay to ensure server is ready
+  setTimeout(startQueueProcessor, 5000);
+
   // Graceful shutdown
   const shutdown = async () => {
     log("Shutting down gracefully...");
     try {
+      // Stop background queue processor
+      if (queueProcessorInterval) {
+        clearInterval(queueProcessorInterval);
+        log("[IndexingQueue] Background queue processor stopped");
+      }
+      
       // Stop worker first
       await stopWorker();
       
