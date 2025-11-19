@@ -100,6 +100,14 @@ function processChildren(children: any[]): (string | TelegraphNode)[] {
               children: childChildren
             });
           }
+        } else if (tagName === 'img') {
+          const src = element.attribs?.src;
+          if (src) {
+            result.push({
+              tag: "img",
+              attrs: { src }
+            });
+          }
         } else if (tagName === 'br') {
           result.push({ tag: "br" });
         } else if (childChildren.length > 0) {

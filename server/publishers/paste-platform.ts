@@ -6,33 +6,79 @@ export interface PublishResult {
   error?: string;
 }
 
+interface PastebinAuthJson {
+  api_dev_key: string;
+  paste_private?: number; // 0=public, 1=unlisted, 2=private
+  paste_expire?: string; // N, 10M, 1H, 1D, 1W, 2W, 1M, 6M, 1Y
+}
+
+/**
+ * Pastebin Publisher
+ * 
+ * Required engine.authJson format:
+ * {
+ *   "api_dev_key": "your_pastebin_dev_key",
+ *   "paste_private": 1, // optional: 0=public, 1=unlisted, 2=private
+ *   "paste_expire": "1M" // optional: N, 10M, 1H, 1D, 1W, 2W, 1M, 6M, 1Y
+ * }
+ * 
+ * To get your Developer API Key:
+ * 1. Create account at https://pastebin.com
+ * 2. Go to https://pastebin.com/doc_api
+ * 3. Your developer key is shown there (login required)
+ * 
+ * Note: Private pastes (paste_private=2) require additional user authentication
+ */
 export async function publish(
   content: ContentItem,
   engine: Engine,
   domain?: Domain
 ): Promise<PublishResult> {
   try {
-    // Simulate network delay
-    await new Promise(resolve => setTimeout(resolve, Math.random() * 400 + 100));
-
-    // Simulate 10% failure rate for testing
-    if (Math.random() < 0.1) {
-      throw new Error("Paste service rate limit exceeded");
+    const authJson = engine.authJson as PastebinAuthJson | null;
+    
+    if (!authJson?.api_dev_key) {
+      throw new Error("Pastebin api_dev_key required in engine.authJson");
     }
 
-    // Generate a fake paste URL
-    const pasteId = Math.random().toString(36).substring(2, 10).toUpperCase();
-    const baseUrl = domain?.domain || engine.baseUrl || "pastebin.com";
-    const url = `https://${baseUrl}/${pasteId}`;
+    // Prepare form data
+    const formData = new URLSearchParams({
+      api_dev_key: authJson.api_dev_key,
+      api_option: 'paste',
+      api_paste_code: content.htmlBody,
+      api_paste_name: content.title,
+      api_paste_format: 'html5', // HTML format
+      api_paste_private: String(authJson.paste_private ?? 1), // Default to unlisted
+      api_paste_expire_date: authJson.paste_expire ?? 'N', // Default to never expire
+    });
 
-    console.log(`[PastePlatform] Published: ${content.title} -> ${url}`);
+    // Call Pastebin API
+    const response = await fetch('https://pastebin.com/api/api_post.php', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: formData.toString(),
+    });
+
+    const responseText = await response.text();
+
+    // Check for error (Pastebin returns error text starting with "Bad API request")
+    if (responseText.startsWith('Bad API request') || !response.ok) {
+      throw new Error(`Pastebin API error: ${responseText}`);
+    }
+
+    // Response is the paste URL directly
+    const pasteUrl = responseText.trim();
+
+    console.log(`[Pastebin] Published: ${content.title} -> ${pasteUrl}`);
 
     return {
       success: true,
-      url,
+      url: pasteUrl,
     };
   } catch (error: any) {
-    console.error(`[PastePlatform] Publish failed:`, error.message);
+    console.error(`[Pastebin] Publish failed:`, error.message);
     return {
       success: false,
       error: error.message,
