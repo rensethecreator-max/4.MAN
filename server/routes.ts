@@ -984,8 +984,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (req.query.service) {
         filters.service = req.query.service as string;
       }
+      if (req.query.url) {
+        filters.url = req.query.url as string;
+      }
       if (req.query.limit) {
         filters.limit = parseInt(req.query.limit as string);
+      }
+      if (req.query.offset) {
+        filters.offset = parseInt(req.query.offset as string);
       }
 
       const submissions = await indexingStorage.getAllIndexingSubmissions(filters);

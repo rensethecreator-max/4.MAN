@@ -12,6 +12,7 @@ import Domains from "@/pages/domains";
 import Campaigns from "@/pages/campaigns";
 import ContentItems from "@/pages/content-items";
 import Jobs from "@/pages/jobs";
+import Indexing from "@/pages/indexing";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -23,6 +24,7 @@ function Router() {
       <Route path="/campaigns" component={Campaigns} />
       <Route path="/content" component={ContentItems} />
       <Route path="/jobs" component={Jobs} />
+      <Route path="/indexing" component={Indexing} />
       <Route component={NotFound} />
     </Switch>
   );

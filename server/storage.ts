@@ -21,7 +21,7 @@ import {
   type PublishedContent,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and, sql, isNotNull } from "drizzle-orm";
+import { eq, desc, and, sql, isNotNull, like } from "drizzle-orm";
 import { enqueueJob } from "./queue/publish-queue";
 import { isQueueEnabled } from "./queue/config";
 
@@ -90,7 +90,7 @@ export interface IIndexingStorage {
     }
   ): Promise<void>;
   getIndexingSubmission(id: string): Promise<IndexingSubmission | undefined>;
-  getAllIndexingSubmissions(filters?: { status?: string; service?: string; limit?: number }): Promise<IndexingSubmission[]>;
+  getAllIndexingSubmissions(filters?: { status?: string; service?: string; url?: string; limit?: number; offset?: number }): Promise<IndexingSubmission[]>;
   getIndexingSubmissionsByJob(publishJobId: string): Promise<IndexingSubmission[]>;
   getIndexingStats(): Promise<{ total: number; byStatus: Record<string, number>; todayCount: number }>;
 }
@@ -333,7 +333,7 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
     return submission || undefined;
   }
 
-  async getAllIndexingSubmissions(filters?: { status?: string; service?: string; limit?: number }): Promise<IndexingSubmission[]> {
+  async getAllIndexingSubmissions(filters?: { status?: string; service?: string; url?: string; limit?: number; offset?: number }): Promise<IndexingSubmission[]> {
     let query = db.select().from(indexingSubmissions);
 
     const conditions = [];
@@ -343,15 +343,25 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
     if (filters?.service) {
       conditions.push(eq(indexingSubmissions.service, filters.service));
     }
+    if (filters?.url) {
+      conditions.push(like(indexingSubmissions.url, `%${filters.url}%`));
+    }
 
     if (conditions.length > 0) {
       query = query.where(and(...conditions)) as any;
     }
 
-    query = query.orderBy(desc(indexingSubmissions.submittedAt)) as any;
+    query = query.orderBy(
+      desc(indexingSubmissions.submittedAt),
+      desc(indexingSubmissions.id)
+    ) as any;
 
     if (filters?.limit) {
       query = query.limit(filters.limit) as any;
+    }
+
+    if (filters?.offset) {
+      query = query.offset(filters.offset) as any;
     }
 
     return await query;

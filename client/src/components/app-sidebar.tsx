@@ -1,4 +1,4 @@
-import { LayoutDashboard, Server, Globe, FolderKanban, FileText, Activity } from "lucide-react";
+import { LayoutDashboard, Server, Globe, FolderKanban, FileText, Activity, Search } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -44,6 +44,11 @@ const menuItems = [
     title: "Jobs",
     url: "/jobs",
     icon: Activity,
+  },
+  {
+    title: "Indexing",
+    url: "/indexing",
+    icon: Search,
   },
 ];
 
