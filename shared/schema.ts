@@ -1,5 +1,5 @@
 import { sql, isNotNull } from "drizzle-orm";
-import { pgTable, text, varchar, integer, boolean, timestamp, jsonb, index } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, boolean, timestamp, jsonb, json, serial, index } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -48,6 +48,62 @@ export type PatternType = typeof PATTERN_TYPES[number];
 export const INDEXING_STRATEGIES = ["immediate", "staggered", "batched"] as const;
 export type IndexingStrategy = typeof INDEXING_STRATEGIES[number];
 
+// Support Conversation Status
+export const SUPPORT_CONVERSATION_STATUSES = ["active", "resolved", "escalated"] as const;
+export type SupportConversationStatus = typeof SUPPORT_CONVERSATION_STATUSES[number];
+
+// Support Conversation Priority
+export const SUPPORT_PRIORITIES = ["low", "normal", "high", "critical"] as const;
+export type SupportPriority = typeof SUPPORT_PRIORITIES[number];
+
+// Support Message Roles
+export const SUPPORT_MESSAGE_ROLES = ["user", "assistant", "system"] as const;
+export type SupportMessageRole = typeof SUPPORT_MESSAGE_ROLES[number];
+
+// Diagnostic Issue Types
+export const DIAGNOSTIC_ISSUE_TYPES = ["RATE_LIMIT", "CAPTCHA_LOOP", "PROXY_TIMEOUT", "PLATFORM_BLOCK"] as const;
+export type DiagnosticIssueType = typeof DIAGNOSTIC_ISSUE_TYPES[number];
+
+// Diagnostic Issue Status
+export const DIAGNOSTIC_ISSUE_STATUSES = ["detected", "analyzing", "repairing", "resolved", "failed"] as const;
+export type DiagnosticIssueStatus = typeof DIAGNOSTIC_ISSUE_STATUSES[number];
+
+// Repair Action Types
+export const REPAIR_ACTION_TYPES = ["RETRY_BACKOFF", "ROTATE_PROXY", "SWITCH_ENGINE", "REDUCE_RATE"] as const;
+export type RepairActionType = typeof REPAIR_ACTION_TYPES[number];
+
+// Repair Action Status
+export const REPAIR_ACTION_STATUSES = ["pending", "executing", "success", "failed"] as const;
+export type RepairActionStatus = typeof REPAIR_ACTION_STATUSES[number];
+
+// Copilot Analysis Types
+export const COPILOT_ANALYSIS_TYPES = ["campaign_health", "recommendations", "optimization"] as const;
+export type CopilotAnalysisType = typeof COPILOT_ANALYSIS_TYPES[number];
+
+// Onboarding Steps
+export const ONBOARDING_STEPS = ["welcome", "first_engine", "first_campaign", "first_publish"] as const;
+export type OnboardingStep = typeof ONBOARDING_STEPS[number];
+
+// Onboarding Status
+export const ONBOARDING_STATUSES = ["incomplete", "skipped", "completed"] as const;
+export type OnboardingStatus = typeof ONBOARDING_STATUSES[number];
+
+// System Alert Types
+export const SYSTEM_ALERT_TYPES = ["HIGH_FAILURE_RATE", "RATE_LIMIT_REACHED", "ENGINE_DOWN", "BUDGET_WARNING"] as const;
+export type SystemAlertType = typeof SYSTEM_ALERT_TYPES[number];
+
+// System Alert Severity
+export const SYSTEM_ALERT_SEVERITIES = ["low", "medium", "high", "critical"] as const;
+export type SystemAlertSeverity = typeof SYSTEM_ALERT_SEVERITIES[number];
+
+// System Alert Entity Types
+export const SYSTEM_ALERT_ENTITY_TYPES = ["engine", "campaign", "domain", "job"] as const;
+export type SystemAlertEntityType = typeof SYSTEM_ALERT_ENTITY_TYPES[number];
+
+// System Alert Sources
+export const SYSTEM_ALERT_SOURCES = ["diagnostics", "copilot", "manual"] as const;
+export type SystemAlertSource = typeof SYSTEM_ALERT_SOURCES[number];
+
 // Engines Table
 export const engines = pgTable("engines", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -68,6 +124,7 @@ export const engines = pgTable("engines", {
 export const enginesRelations = relations(engines, ({ many }) => ({
   domains: many(domains),
   publishJobs: many(publishJobs),
+  diagnosticIssues: many(diagnosticIssues),
 }));
 
 // Domains Table
@@ -105,6 +162,8 @@ export const campaigns = pgTable("campaigns", {
 export const campaignsRelations = relations(campaigns, ({ many }) => ({
   contentItems: many(contentItems),
   safetyChecks: many(safetyChecks),
+  diagnosticIssues: many(diagnosticIssues),
+  copilotAnalyses: many(copilotAnalyses),
 }));
 
 // Content Items Table
@@ -275,6 +334,103 @@ export const pendingIndexUrls = pgTable("pending_index_urls", {
   priorityIdx: index("idx_pending_index_urls_priority").on(table.priority),
 }));
 
+// Support Conversations Table
+export const supportConversations = pgTable("support_conversations", {
+  id: serial("id").primaryKey(),
+  sessionId: varchar("session_id", { length: 255 }).notNull().unique(),
+  userId: integer("user_id"),
+  status: varchar("status", { length: 20 }).default("active"),
+  subject: text("subject"),
+  priority: varchar("priority", { length: 20 }).default("normal"),
+  escalated: boolean("escalated").default(false),
+  escalatedAt: timestamp("escalated_at"),
+  resolvedAt: timestamp("resolved_at"),
+  metadata: json("metadata"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Support Messages Table
+export const supportMessages = pgTable("support_messages", {
+  id: serial("id").primaryKey(),
+  conversationId: integer("conversation_id").references(() => supportConversations.id).notNull(),
+  role: varchar("role", { length: 20 }).notNull(),
+  content: text("content").notNull(),
+  toolCalls: json("tool_calls"),
+  toolResults: json("tool_results"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// Diagnostic Issues Table
+export const diagnosticIssues = pgTable("diagnostic_issues", {
+  id: serial("id").primaryKey(),
+  issueType: varchar("issue_type", { length: 50 }).notNull(),
+  severity: varchar("severity", { length: 20 }).default("medium"),
+  status: varchar("status", { length: 20 }).default("detected"),
+  engineId: varchar("engine_id").references(() => engines.id),
+  campaignId: varchar("campaign_id").references(() => campaigns.id),
+  jobId: varchar("job_id", { length: 255 }),
+  description: text("description"),
+  logSnippet: text("log_snippet"),
+  autoRepairAttempted: boolean("auto_repair_attempted").default(false),
+  resolvedAt: timestamp("resolved_at"),
+  detectedAt: timestamp("detected_at").defaultNow(),
+});
+
+// Repair Actions Table
+export const repairActions = pgTable("repair_actions", {
+  id: serial("id").primaryKey(),
+  issueId: integer("issue_id").references(() => diagnosticIssues.id).notNull(),
+  actionType: varchar("action_type", { length: 50 }).notNull(),
+  status: varchar("status", { length: 20 }).default("pending"),
+  details: json("details"),
+  result: text("result"),
+  errorMessage: text("error_message"),
+  executedAt: timestamp("executed_at").defaultNow(),
+});
+
+// Copilot Analyses Table
+export const copilotAnalyses = pgTable("copilot_analyses", {
+  id: serial("id").primaryKey(),
+  campaignId: varchar("campaign_id").references(() => campaigns.id).notNull(),
+  analysisType: varchar("analysis_type", { length: 50 }).default("campaign_health"),
+  insights: json("insights").notNull(),
+  recommendations: json("recommendations").notNull(),
+  metrics: json("metrics"),
+  score: integer("score"),
+  priority: varchar("priority", { length: 20 }).default("normal"),
+  createdAt: timestamp("created_at").defaultNow(),
+  expiresAt: timestamp("expires_at"),
+});
+
+// Onboarding Progress Table
+export const onboardingProgress = pgTable("onboarding_progress", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id"),
+  step: varchar("step", { length: 50 }).notNull(),
+  status: varchar("status", { length: 20 }).default("incomplete"),
+  metadata: json("metadata"),
+  completedAt: timestamp("completed_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// System Alerts Table
+export const systemAlerts = pgTable("system_alerts", {
+  id: serial("id").primaryKey(),
+  alertType: varchar("alert_type", { length: 50 }).notNull(),
+  severity: varchar("severity", { length: 20 }).default("medium"),
+  title: varchar("title", { length: 255 }).notNull(),
+  message: text("message").notNull(),
+  source: varchar("source", { length: 100 }),
+  entityType: varchar("entity_type", { length: 50 }),
+  entityId: varchar("entity_id", { length: 255 }),
+  actionRequired: boolean("action_required").default(false),
+  acknowledged: boolean("acknowledged").default(false),
+  acknowledgedAt: timestamp("acknowledged_at"),
+  resolvedAt: timestamp("resolved_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 export const publishingPatternsRelations = relations(publishingPatterns, ({ one }) => ({
   engine: one(engines, {
     fields: [publishingPatterns.engineId],
@@ -282,6 +438,43 @@ export const publishingPatternsRelations = relations(publishingPatterns, ({ one 
   }),
   campaign: one(campaigns, {
     fields: [publishingPatterns.campaignId],
+    references: [campaigns.id],
+  }),
+}));
+
+export const supportConversationsRelations = relations(supportConversations, ({ many }) => ({
+  messages: many(supportMessages),
+}));
+
+export const supportMessagesRelations = relations(supportMessages, ({ one }) => ({
+  conversation: one(supportConversations, {
+    fields: [supportMessages.conversationId],
+    references: [supportConversations.id],
+  }),
+}));
+
+export const diagnosticIssuesRelations = relations(diagnosticIssues, ({ one, many }) => ({
+  engine: one(engines, {
+    fields: [diagnosticIssues.engineId],
+    references: [engines.id],
+  }),
+  campaign: one(campaigns, {
+    fields: [diagnosticIssues.campaignId],
+    references: [campaigns.id],
+  }),
+  repairActions: many(repairActions),
+}));
+
+export const repairActionsRelations = relations(repairActions, ({ one }) => ({
+  issue: one(diagnosticIssues, {
+    fields: [repairActions.issueId],
+    references: [diagnosticIssues.id],
+  }),
+}));
+
+export const copilotAnalysesRelations = relations(copilotAnalyses, ({ one }) => ({
+  campaign: one(campaigns, {
+    fields: [copilotAnalyses.campaignId],
     references: [campaigns.id],
   }),
 }));
@@ -386,6 +579,82 @@ export const insertPendingIndexUrlSchema = createInsertSchema(pendingIndexUrls).
   createdAt: true,
 });
 
+export const insertSupportConversationSchema = createInsertSchema(supportConversations).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+}).extend({
+  status: z.enum(SUPPORT_CONVERSATION_STATUSES).optional(),
+  priority: z.enum(SUPPORT_PRIORITIES).optional(),
+});
+
+export const insertSupportMessageSchema = createInsertSchema(supportMessages).omit({
+  id: true,
+  createdAt: true,
+}).required({
+  conversationId: true,
+  role: true,
+  content: true,
+}).extend({
+  role: z.enum(SUPPORT_MESSAGE_ROLES),
+});
+
+export const insertDiagnosticIssueSchema = createInsertSchema(diagnosticIssues).omit({
+  id: true,
+  detectedAt: true,
+}).extend({
+  issueType: z.enum(DIAGNOSTIC_ISSUE_TYPES),
+  severity: z.enum(SAFETY_SEVERITIES).optional(),
+  status: z.enum(DIAGNOSTIC_ISSUE_STATUSES).optional(),
+});
+
+export const insertRepairActionSchema = createInsertSchema(repairActions).omit({
+  id: true,
+  executedAt: true,
+}).required({
+  issueId: true,
+  actionType: true,
+}).extend({
+  actionType: z.enum(REPAIR_ACTION_TYPES),
+  status: z.enum(REPAIR_ACTION_STATUSES).optional(),
+});
+
+export const insertCopilotAnalysisSchema = createInsertSchema(copilotAnalyses).omit({
+  id: true,
+  createdAt: true,
+}).required({
+  campaignId: true,
+  insights: true,
+  recommendations: true,
+}).extend({
+  analysisType: z.enum(COPILOT_ANALYSIS_TYPES).optional(),
+  priority: z.enum(SUPPORT_PRIORITIES).optional(),
+});
+
+export const insertOnboardingProgressSchema = createInsertSchema(onboardingProgress).omit({
+  id: true,
+  createdAt: true,
+}).required({
+  step: true,
+}).extend({
+  step: z.enum(ONBOARDING_STEPS),
+  status: z.enum(ONBOARDING_STATUSES).optional(),
+});
+
+export const insertSystemAlertSchema = createInsertSchema(systemAlerts).omit({
+  id: true,
+  createdAt: true,
+}).required({
+  alertType: true,
+  title: true,
+  message: true,
+}).extend({
+  alertType: z.enum(SYSTEM_ALERT_TYPES),
+  severity: z.enum(SYSTEM_ALERT_SEVERITIES).optional(),
+  source: z.enum(SYSTEM_ALERT_SOURCES).optional(),
+  entityType: z.enum(SYSTEM_ALERT_ENTITY_TYPES).optional(),
+});
+
 // TypeScript Types
 export type Engine = typeof engines.$inferSelect;
 export type InsertEngine = z.infer<typeof insertEngineSchema>;
@@ -419,6 +688,27 @@ export type InsertIndexingConfig = z.infer<typeof insertIndexingConfigSchema>;
 
 export type PendingIndexUrl = typeof pendingIndexUrls.$inferSelect;
 export type InsertPendingIndexUrl = z.infer<typeof insertPendingIndexUrlSchema>;
+
+export type SupportConversation = typeof supportConversations.$inferSelect;
+export type InsertSupportConversation = z.infer<typeof insertSupportConversationSchema>;
+
+export type SupportMessage = typeof supportMessages.$inferSelect;
+export type InsertSupportMessage = z.infer<typeof insertSupportMessageSchema>;
+
+export type DiagnosticIssue = typeof diagnosticIssues.$inferSelect;
+export type InsertDiagnosticIssue = z.infer<typeof insertDiagnosticIssueSchema>;
+
+export type RepairAction = typeof repairActions.$inferSelect;
+export type InsertRepairAction = z.infer<typeof insertRepairActionSchema>;
+
+export type CopilotAnalysis = typeof copilotAnalyses.$inferSelect;
+export type InsertCopilotAnalysis = z.infer<typeof insertCopilotAnalysisSchema>;
+
+export type OnboardingProgress = typeof onboardingProgress.$inferSelect;
+export type InsertOnboardingProgress = z.infer<typeof insertOnboardingProgressSchema>;
+
+export type SystemAlert = typeof systemAlerts.$inferSelect;
+export type InsertSystemAlert = z.infer<typeof insertSystemAlertSchema>;
 
 // Stats Type for Dashboard
 export type DashboardStats = {
