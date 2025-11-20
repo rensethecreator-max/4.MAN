@@ -112,6 +112,14 @@ export type SystemAlertSource = typeof SYSTEM_ALERT_SOURCES[number];
 export const API_KEY_SCOPES = ["full", "read-only"] as const;
 export type ApiKeyScope = typeof API_KEY_SCOPES[number];
 
+// Webhook Event Types
+export const WEBHOOK_EVENT_TYPES = ["job.completed", "job.failed", "campaign.completed", "campaign.failed"] as const;
+export type WebhookEventType = typeof WEBHOOK_EVENT_TYPES[number];
+
+// Webhook Delivery Status
+export const WEBHOOK_DELIVERY_STATUSES = ["pending", "success", "failed"] as const;
+export type WebhookDeliveryStatus = typeof WEBHOOK_DELIVERY_STATUSES[number];
+
 // Session storage table for Replit Auth
 export const sessions = pgTable(
   "sessions",
@@ -483,6 +491,60 @@ export const apiKeys = pgTable("api_keys", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
+// Webhook Configurations Table
+export const webhookConfigs = pgTable("webhook_configs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name").notNull(),
+  url: text("url").notNull(),
+  events: text("events").array().notNull(),
+  secret: varchar("secret").notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  maxRetries: integer("max_retries").notNull().default(3),
+  retryDelaySeconds: integer("retry_delay_seconds").notNull().default(60),
+  timeoutSeconds: integer("timeout_seconds").notNull().default(30),
+  headers: jsonb("headers"),
+  createdBy: varchar("created_by").notNull().references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Webhook Deliveries Table
+export const webhookDeliveries = pgTable("webhook_deliveries", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  webhookConfigId: varchar("webhook_config_id").notNull().references(() => webhookConfigs.id, { onDelete: "cascade" }),
+  eventType: text("event_type").notNull(),
+  jobId: varchar("job_id").references(() => publishJobs.id),
+  campaignId: varchar("campaign_id").references(() => campaigns.id),
+  status: text("status").notNull().default("pending"),
+  attempt: integer("attempt").notNull().default(1),
+  requestPayload: jsonb("request_payload").notNull(),
+  responseStatus: integer("response_status"),
+  responseBody: text("response_body"),
+  errorMessage: text("error_message"),
+  deliveredAt: timestamp("delivered_at"),
+  nextRetryAt: timestamp("next_retry_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const webhookConfigsRelations = relations(webhookConfigs, ({ many }) => ({
+  deliveries: many(webhookDeliveries),
+}));
+
+export const webhookDeliveriesRelations = relations(webhookDeliveries, ({ one }) => ({
+  config: one(webhookConfigs, {
+    fields: [webhookDeliveries.webhookConfigId],
+    references: [webhookConfigs.id],
+  }),
+  job: one(publishJobs, {
+    fields: [webhookDeliveries.jobId],
+    references: [publishJobs.id],
+  }),
+  campaign: one(campaigns, {
+    fields: [webhookDeliveries.campaignId],
+    references: [campaigns.id],
+  }),
+}));
+
 export const publishingPatternsRelations = relations(publishingPatterns, ({ one }) => ({
   engine: one(engines, {
     fields: [publishingPatterns.engineId],
@@ -716,6 +778,28 @@ export const insertApiKeySchema = createInsertSchema(apiKeys).omit({
   scope: z.enum(API_KEY_SCOPES).default("full"),
 });
 
+export const insertWebhookConfigSchema = createInsertSchema(webhookConfigs).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+}).extend({
+  name: z.string().trim().min(1, "Name is required"),
+  url: z.string().url("Must be a valid URL"),
+  events: z.array(z.enum(WEBHOOK_EVENT_TYPES)).min(1, "At least one event type required"),
+  secret: z.string().trim().min(16, "Secret must be at least 16 characters"),
+  maxRetries: z.number().int().min(0).max(10).default(3),
+  retryDelaySeconds: z.number().int().min(1).max(3600).default(60),
+  timeoutSeconds: z.number().int().min(1).max(300).default(30),
+});
+
+export const insertWebhookDeliverySchema = createInsertSchema(webhookDeliveries).omit({
+  id: true,
+  createdAt: true,
+}).extend({
+  eventType: z.enum(WEBHOOK_EVENT_TYPES),
+  status: z.enum(WEBHOOK_DELIVERY_STATUSES).default("pending"),
+});
+
 // TypeScript Types
 export type Engine = typeof engines.$inferSelect;
 export type InsertEngine = z.infer<typeof insertEngineSchema>;
@@ -773,6 +857,12 @@ export type InsertSystemAlert = z.infer<typeof insertSystemAlertSchema>;
 
 export type ApiKey = typeof apiKeys.$inferSelect;
 export type InsertApiKey = z.infer<typeof insertApiKeySchema>;
+
+export type WebhookConfig = typeof webhookConfigs.$inferSelect;
+export type InsertWebhookConfig = z.infer<typeof insertWebhookConfigSchema>;
+
+export type WebhookDelivery = typeof webhookDeliveries.$inferSelect;
+export type InsertWebhookDelivery = z.infer<typeof insertWebhookDeliverySchema>;
 
 // Stats Type for Dashboard
 export type DashboardStats = {
