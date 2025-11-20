@@ -44,6 +44,7 @@ import { detectIssues } from "./diagnostics/detector";
 import { interpretIssue } from "./diagnostics/interpreter";
 import { repair } from "./diagnostics/repair";
 import { z } from "zod";
+import { toExternalContent, toExternalJob, toExternalCampaignResponse, toExternalContentResponse } from "./dto/external";
 
 // Dedicated request validation schema (not for database insert)
 const createApiKeyRequestSchema = z.object({
@@ -53,6 +54,36 @@ const createApiKeyRequestSchema = z.object({
     z.literal("").transform(() => null),
     z.string().trim().datetime({ offset: true }).transform(val => val),
   ]).optional().nullable(),
+});
+
+// External API schema for campaign creation (4 Minute SEO Integration)
+const createCampaignExternalSchema = z.object({
+  name: z.string().trim().min(1, "Campaign name required"),
+  externalId: z.string().trim().optional(),
+  content: z.array(z.object({
+    title: z.string().trim().min(1, "Title required"),
+    content: z.string().min(1, "Content required"),
+    slug: z.string().trim().optional(),
+  })).min(1, "At least one content item required").max(100, "Maximum 100 items per request"),
+  autoPublish: z.boolean().default(false),
+  publishSettings: z.object({
+    enginesPerContent: z.number().int().positive().default(1),
+    targetEngines: z.array(z.string()).optional(),
+  }).optional(),
+});
+
+// External API schema for adding content to existing campaign
+const addContentExternalSchema = z.object({
+  content: z.array(z.object({
+    title: z.string().trim().min(1, "Title required"),
+    content: z.string().min(1, "Content required"),
+    slug: z.string().trim().optional(),
+  })).min(1, "At least one content item required").max(100, "Maximum 100 items per request"),
+  autoPublish: z.boolean().default(false),
+  publishSettings: z.object({
+    enginesPerContent: z.number().int().positive().default(1),
+    targetEngines: z.array(z.string()).optional(),
+  }).optional(),
 });
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -126,6 +157,98 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error revoking API key:", error);
       res.status(500).json({ error: "Failed to revoke API key" });
+    }
+  });
+
+  // ===== EXTERNAL API ENDPOINTS (4 Minute SEO Integration) =====
+  app.post("/api/external/campaigns", requireApiKey, async (req, res) => {
+    try {
+      const validated = createCampaignExternalSchema.parse(req.body);
+      
+      const result = await storage.createCampaignWithContent({
+        campaign: {
+          name: validated.name,
+          externalId: validated.externalId,
+        },
+        content: validated.content,
+        autoPublish: validated.autoPublish,
+        enginesPerContent: validated.publishSettings?.enginesPerContent || 1,
+        targetEngines: validated.publishSettings?.targetEngines,
+      });
+      
+      const externalResponse = toExternalCampaignResponse(result);
+      res.status(201).json(externalResponse);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: "Validation failed", details: error.errors });
+      }
+      console.error("Error creating external campaign:", error);
+      res.status(500).json({ error: "Failed to create campaign" });
+    }
+  });
+
+  app.post("/api/external/campaigns/:id/content", requireApiKey, async (req, res) => {
+    try {
+      const campaignId = req.params.id;
+      
+      const validated = addContentExternalSchema.parse(req.body);
+      
+      const result = await storage.addContentItemsWithJobs({
+        campaignId,
+        content: validated.content,
+        autoPublish: validated.autoPublish,
+        enginesPerContent: validated.publishSettings?.enginesPerContent || 1,
+        targetEngines: validated.publishSettings?.targetEngines,
+      });
+      
+      const externalResponse = toExternalContentResponse(result);
+      res.json(externalResponse);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: "Validation failed", details: error.errors });
+      }
+      if (error instanceof Error && error.message === "Campaign not found") {
+        return res.status(404).json({ error: "Campaign not found" });
+      }
+      console.error("Error adding content:", error);
+      res.status(500).json({ error: "Failed to add content" });
+    }
+  });
+
+  app.get("/api/external/campaigns/:id/status", requireApiKey, async (req, res) => {
+    try {
+      const campaignId = req.params.id;
+      
+      const result = await storage.getCampaignWithStats(campaignId);
+      const externalResponse = {
+        campaign: result.campaign,
+        stats: result.stats,
+        recentJobs: result.recentJobs.map(job => toExternalJob(job, job.content, job.engine)),
+      };
+      res.json(externalResponse);
+    } catch (error) {
+      if (error instanceof Error && error.message === "Campaign not found") {
+        return res.status(404).json({ error: "Campaign not found" });
+      }
+      console.error("Error getting campaign status:", error);
+      res.status(500).json({ error: "Failed to get campaign status" });
+    }
+  });
+
+  app.get("/api/external/jobs/:id", requireApiKey, async (req, res) => {
+    try {
+      const jobId = req.params.id;
+      
+      const result = await storage.getJobWithRelations(jobId);
+      if (!result) {
+        return res.status(404).json({ error: "Job not found" });
+      }
+      
+      const externalResponse = toExternalJob(result.job, result.content, result.engine);
+      res.json(externalResponse);
+    } catch (error) {
+      console.error("Error getting job:", error);
+      res.status(500).json({ error: "Failed to get job" });
     }
   });
 

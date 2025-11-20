@@ -62,7 +62,7 @@ import {
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, sql, isNotNull, like, inArray } from "drizzle-orm";
-import { enqueueJob } from "./queue/publish-queue";
+import { enqueueJob, enqueueMultipleJobs } from "./queue/publish-queue";
 import { isQueueEnabled } from "./queue/config";
 
 export interface IStorage {
@@ -95,6 +95,42 @@ export interface IStorage {
   getCampaign(id: string): Promise<Campaign | undefined>;
   createCampaign(campaign: InsertCampaign): Promise<Campaign>;
   updateCampaign(id: string, updates: Partial<Campaign>): Promise<Campaign | undefined>;
+  createCampaignWithContent(data: {
+    campaign: InsertCampaign;
+    content: Array<{ title: string; content: string; slug?: string }>;
+    autoPublish?: boolean;
+    enginesPerContent?: number;
+    targetEngines?: string[];
+  }): Promise<{
+    campaign: Campaign;
+    contentItems: ContentItem[];
+    jobs?: PublishJob[];
+  }>;
+  addContentItemsWithJobs(data: {
+    campaignId: string;
+    content: Array<{ title: string; content: string; slug?: string }>;
+    autoPublish?: boolean;
+    enginesPerContent?: number;
+    targetEngines?: string[];
+  }): Promise<{
+    contentItems: ContentItem[];
+    jobs?: PublishJob[];
+  }>;
+  getCampaignWithStats(campaignId: string): Promise<{
+    campaign: Campaign;
+    stats: {
+      totalContent: number;
+      totalJobs: number;
+      successJobs: number;
+      failedJobs: number;
+      pendingJobs: number;
+      processingJobs: number;
+    };
+    recentJobs: Array<PublishJob & { 
+      content?: ContentItem;
+      engine?: Engine;
+    }>;
+  }>;
 
   // Content Items
   getAllContentItems(): Promise<ContentItem[]>;
@@ -111,6 +147,11 @@ export interface IStorage {
   getJobsForCampaign(campaignId: string): Promise<PublishJob[]>;
   createPublishJob(job: InsertPublishJob): Promise<PublishJob>;
   updatePublishJob(id: string, updates: Partial<PublishJob>): Promise<PublishJob | undefined>;
+  getJobWithRelations(jobId: string): Promise<{
+    job: PublishJob;
+    content: ContentItem;
+    engine: Engine | undefined;
+  } | null>;
 
   // Stats
   getDashboardStats(): Promise<DashboardStats>;
@@ -382,6 +423,275 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
     return updated || undefined;
   }
 
+  async createCampaignWithContent(data: {
+    campaign: InsertCampaign;
+    content: Array<{ title: string; content: string; slug?: string }>;
+    autoPublish?: boolean;
+    enginesPerContent?: number;
+    targetEngines?: string[];
+  }): Promise<{
+    campaign: Campaign;
+    contentItems: ContentItem[];
+    jobs?: PublishJob[];
+  }> {
+    return await db.transaction(async (tx) => {
+      // 1. Insert campaign with correct status and totalItems
+      const [campaign] = await tx
+        .insert(campaigns)
+        .values({
+          ...data.campaign,
+          status: data.autoPublish ? "running" : "pending",
+          totalItems: data.content.length,
+        })
+        .returning();
+
+      // 2. Insert content items in bulk
+      const contentValues = data.content.map((item) => ({
+        campaignId: campaign.id,
+        title: item.title,
+        htmlBody: item.content,
+        slug: item.slug,
+      }));
+      
+      const createdContentItems: ContentItem[] = await tx
+        .insert(contentItems)
+        .values(contentValues)
+        .returning();
+
+      // 3. If autoPublish, create jobs and enqueue them
+      let jobs: PublishJob[] | undefined = undefined;
+
+      if (data.autoPublish) {
+        // Get available engines
+        let availableEngines = await tx
+          .select()
+          .from(engines)
+          .where(eq(engines.isActive, true));
+
+        // Filter by targetEngines if provided
+        if (data.targetEngines && data.targetEngines.length > 0) {
+          availableEngines = availableEngines.filter((e) =>
+            data.targetEngines!.includes(e.id)
+          );
+        }
+
+        if (availableEngines.length > 0) {
+          const enginesPerContent = data.enginesPerContent || 1;
+          const jobValues: InsertPublishJob[] = [];
+
+          // Round-robin assignment: distribute engines across content items
+          createdContentItems.forEach((contentItem) => {
+            for (let i = 0; i < enginesPerContent; i++) {
+              const engine = availableEngines[i % availableEngines.length];
+              jobValues.push({
+                contentItemId: contentItem.id,
+                engineId: engine.id,
+                status: "queued",
+              });
+            }
+          });
+
+          // Insert jobs in bulk
+          jobs = await tx.insert(publishJobs).values(jobValues).returning();
+
+          // Enqueue jobs (outside transaction to avoid blocking)
+          // Note: We need to defer this until after transaction commits
+        }
+      }
+
+      return { campaign, contentItems: createdContentItems, jobs };
+    }).then(async (result) => {
+      // After transaction commits, enqueue jobs if any
+      if (result.jobs && result.jobs.length > 0) {
+        const jobIds = result.jobs.map((j) => j.id);
+        const queueResult = await enqueueMultipleJobs(jobIds);
+        
+        // If queue fails, log but don't fail the entire operation
+        if (!queueResult.success) {
+          console.warn(
+            `[Storage] Failed to enqueue ${jobIds.length} jobs for campaign ${result.campaign.id}:`,
+            queueResult.error
+          );
+        }
+      }
+      
+      return result;
+    });
+  }
+
+  async addContentItemsWithJobs(data: {
+    campaignId: string;
+    content: Array<{ title: string; content: string; slug?: string }>;
+    autoPublish?: boolean;
+    enginesPerContent?: number;
+    targetEngines?: string[];
+  }): Promise<{
+    contentItems: ContentItem[];
+    jobs?: PublishJob[];
+  }> {
+    return await db.transaction(async (tx) => {
+      // 1. Verify campaign exists
+      const [campaign] = await tx
+        .select()
+        .from(campaigns)
+        .where(eq(campaigns.id, data.campaignId))
+        .limit(1);
+      
+      if (!campaign) {
+        throw new Error("Campaign not found");
+      }
+
+      // 2. Insert content items in bulk
+      const contentValues = data.content.map((item) => ({
+        campaignId: data.campaignId,
+        title: item.title,
+        htmlBody: item.content,
+        slug: item.slug,
+      }));
+      
+      const createdContentItems: ContentItem[] = await tx
+        .insert(contentItems)
+        .values(contentValues)
+        .returning();
+
+      // 3. Update campaign totalItems count
+      await tx
+        .update(campaigns)
+        .set({
+          totalItems: sql`${campaigns.totalItems} + ${data.content.length}`,
+        })
+        .where(eq(campaigns.id, data.campaignId));
+
+      // 4. If autoPublish, create jobs and enqueue them
+      let jobs: PublishJob[] | undefined = undefined;
+
+      if (data.autoPublish) {
+        // Get available engines
+        let availableEngines = await tx
+          .select()
+          .from(engines)
+          .where(eq(engines.isActive, true));
+
+        // Filter by targetEngines if provided
+        if (data.targetEngines && data.targetEngines.length > 0) {
+          availableEngines = availableEngines.filter((e) =>
+            data.targetEngines!.includes(e.id)
+          );
+        }
+
+        if (availableEngines.length > 0) {
+          const enginesPerContent = data.enginesPerContent || 1;
+          const jobValues: InsertPublishJob[] = [];
+
+          // Round-robin assignment: distribute engines across content items
+          createdContentItems.forEach((contentItem) => {
+            for (let i = 0; i < enginesPerContent; i++) {
+              const engine = availableEngines[i % availableEngines.length];
+              jobValues.push({
+                contentItemId: contentItem.id,
+                engineId: engine.id,
+                status: "queued",
+              });
+            }
+          });
+
+          // Insert jobs in bulk
+          jobs = await tx.insert(publishJobs).values(jobValues).returning();
+        }
+      }
+
+      return { contentItems: createdContentItems, jobs };
+    }).then(async (result) => {
+      // After transaction commits, enqueue jobs if any
+      if (result.jobs && result.jobs.length > 0) {
+        const jobIds = result.jobs.map((j) => j.id);
+        const queueResult = await enqueueMultipleJobs(jobIds);
+        
+        // If queue fails, log but don't fail the entire operation
+        if (!queueResult.success) {
+          console.warn(
+            `[Storage] Failed to enqueue ${jobIds.length} jobs for content addition:`,
+            queueResult.error
+          );
+        }
+      }
+      
+      return result;
+    });
+  }
+
+  async getCampaignWithStats(campaignId: string): Promise<{
+    campaign: Campaign;
+    stats: {
+      totalContent: number;
+      totalJobs: number;
+      successJobs: number;
+      failedJobs: number;
+      pendingJobs: number;
+      processingJobs: number;
+    };
+    recentJobs: Array<PublishJob & { 
+      content?: ContentItem;
+      engine?: Engine;
+    }>;
+  }> {
+    // 1. Get campaign
+    const [campaign] = await db
+      .select()
+      .from(campaigns)
+      .where(eq(campaigns.id, campaignId))
+      .limit(1);
+    
+    if (!campaign) {
+      throw new Error("Campaign not found");
+    }
+
+    // 2. Get all content items for campaign to count total content
+    const allContent = await db
+      .select()
+      .from(contentItems)
+      .where(eq(contentItems.campaignId, campaignId));
+    
+    // 3. Get all jobs for this campaign to calculate stats
+    const allJobs = await db
+      .select()
+      .from(publishJobs)
+      .innerJoin(contentItems, eq(publishJobs.contentItemId, contentItems.id))
+      .where(eq(contentItems.campaignId, campaignId));
+    
+    // 4. Calculate stats
+    const stats = {
+      totalContent: allContent.length,
+      totalJobs: allJobs.length,
+      successJobs: allJobs.filter(j => j.publish_jobs.status === "success").length,
+      failedJobs: allJobs.filter(j => j.publish_jobs.status === "failed").length,
+      pendingJobs: allJobs.filter(j => j.publish_jobs.status === "queued").length,
+      processingJobs: allJobs.filter(j => j.publish_jobs.status === "processing").length,
+    };
+
+    // 5. Get recent 20 jobs with relations
+    const recentJobsData = await db
+      .select()
+      .from(publishJobs)
+      .innerJoin(contentItems, eq(publishJobs.contentItemId, contentItems.id))
+      .leftJoin(engines, eq(publishJobs.engineId, engines.id))
+      .where(eq(contentItems.campaignId, campaignId))
+      .orderBy(desc(publishJobs.createdAt))
+      .limit(20);
+    
+    const recentJobs = recentJobsData.map(row => ({
+      ...row.publish_jobs,
+      content: row.content_items,
+      engine: row.engines || undefined,
+    }));
+
+    return {
+      campaign,
+      stats,
+      recentJobs,
+    };
+  }
+
   // Content Items
   async getAllContentItems(): Promise<ContentItem[]> {
     return await db.select().from(contentItems).orderBy(desc(contentItems.createdAt));
@@ -514,6 +824,30 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
     }
     
     return updated || undefined;
+  }
+
+  async getJobWithRelations(jobId: string): Promise<{
+    job: PublishJob;
+    content: { id: string; campaignId: string; title: string; content: string; slug: string | null; createdAt: Date };
+    engine: Engine | undefined;
+  } | null> {
+    const result = await db
+      .select()
+      .from(publishJobs)
+      .innerJoin(contentItems, eq(publishJobs.contentItemId, contentItems.id))
+      .leftJoin(engines, eq(publishJobs.engineId, engines.id))
+      .where(eq(publishJobs.id, jobId))
+      .limit(1);
+    
+    if (result.length === 0) {
+      return null;
+    }
+
+    return {
+      job: result[0].publish_jobs,
+      content: result[0].content_items,
+      engine: result[0].engines || undefined,
+    };
   }
 
   // Indexing Submissions
