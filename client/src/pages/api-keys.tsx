@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -36,6 +39,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Form,
+  FormControl,
+  FormDescription,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -43,6 +55,18 @@ import { useToast } from "@/hooks/use-toast";
 import { Key, Plus, Copy, Trash2, Check, AlertCircle } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import type { ApiKey } from "@shared/schema";
+
+const formSchema = z.object({
+  name: z.string().trim().min(1, "Name is required"),
+  scope: z.enum(["full", "read-only"] as const).default("full"),
+  expiresAt: z.string().optional().refine(val => {
+    if (!val || !val.trim()) return true; // Empty is valid (no expiration)
+    const date = new Date(val);
+    return !isNaN(date.getTime()); // Must be valid date if provided
+  }, {
+    message: "Please enter a valid date",
+  }),
+});
 
 export default function ApiKeys() {
   const { toast } = useToast();
@@ -54,10 +78,13 @@ export default function ApiKeys() {
   const [copied, setCopied] = useState(false);
   const [filterStatus, setFilterStatus] = useState<"all" | "active" | "revoked">("active");
 
-  const [formData, setFormData] = useState({
-    name: "",
-    scope: "full",
-    expiresAt: "",
+  const form = useForm<z.infer<typeof formSchema>>({
+    resolver: zodResolver(formSchema),
+    defaultValues: {
+      name: "",
+      scope: "full",
+      expiresAt: "",
+    },
   });
 
   const { data: apiKeys = [], isLoading } = useQuery<ApiKey[]>({
@@ -65,7 +92,7 @@ export default function ApiKeys() {
   });
 
   const createMutation = useMutation({
-    mutationFn: async (data: typeof formData) => {
+    mutationFn: async (data: z.infer<typeof formSchema>) => {
       const res = await apiRequest("POST", "/api/api-keys", data);
       return await res.json();
     },
@@ -74,7 +101,7 @@ export default function ApiKeys() {
       setNewKeyData({ key: data.key, name: data.name });
       setCreateDialogOpen(false);
       setKeyDialogOpen(true);
-      setFormData({ name: "", scope: "full", expiresAt: "" });
+      form.reset();
       toast({
         title: "API Key Created",
         description: "Your new API key has been generated. Make sure to copy it now!",
@@ -112,16 +139,8 @@ export default function ApiKeys() {
     },
   });
 
-  const handleCreate = () => {
-    if (!formData.name.trim()) {
-      toast({
-        title: "Error",
-        description: "Please provide a name for the API key",
-        variant: "destructive",
-      });
-      return;
-    }
-    createMutation.mutate(formData);
+  const onSubmit = (data: z.infer<typeof formSchema>) => {
+    createMutation.mutate(data);
   };
 
   const handleRevoke = () => {
@@ -308,59 +327,82 @@ export default function ApiKeys() {
               Create a new API key for external integrations. Make sure to copy it after creation - you won't see it again!
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="name">Name *</Label>
-              <Input
-                id="name"
-                placeholder="e.g., 4 Minute SEO Production"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                data-testid="input-key-name"
+          <Form {...form}>
+            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 py-4">
+              <FormField
+                control={form.control}
+                name="name"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Name *</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder="e.g., 4 Minute SEO Production"
+                        data-testid="input-key-name"
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="scope">Scope</Label>
-              <Select
-                value={formData.scope}
-                onValueChange={(value) => setFormData({ ...formData, scope: value })}
-              >
-                <SelectTrigger id="scope" data-testid="select-key-scope">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="full">Full Access</SelectItem>
-                  <SelectItem value="read-only">Read Only</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="expiresAt">Expiration Date (Optional)</Label>
-              <Input
-                id="expiresAt"
-                type="date"
-                value={formData.expiresAt}
-                onChange={(e) => setFormData({ ...formData, expiresAt: e.target.value })}
-                data-testid="input-key-expiration"
+              <FormField
+                control={form.control}
+                name="scope"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Scope</FormLabel>
+                    <Select onValueChange={field.onChange} defaultValue={field.value}>
+                      <FormControl>
+                        <SelectTrigger data-testid="select-key-scope">
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="full">Full Access</SelectItem>
+                        <SelectItem value="read-only">Read Only</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
               />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setCreateDialogOpen(false)}
-              data-testid="button-cancel-create"
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={handleCreate}
-              disabled={createMutation.isPending}
-              data-testid="button-confirm-create"
-            >
-              {createMutation.isPending ? "Generating..." : "Generate Key"}
-            </Button>
-          </DialogFooter>
+              <FormField
+                control={form.control}
+                name="expiresAt"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Expiration Date (Optional)</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="date"
+                        data-testid="input-key-expiration"
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setCreateDialogOpen(false)}
+                  data-testid="button-cancel-create"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={createMutation.isPending}
+                  data-testid="button-confirm-create"
+                >
+                  {createMutation.isPending ? "Generating..." : "Generate Key"}
+                </Button>
+              </DialogFooter>
+            </form>
+          </Form>
         </DialogContent>
       </Dialog>
 

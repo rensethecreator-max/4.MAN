@@ -49,9 +49,10 @@ import { z } from "zod";
 const createApiKeyRequestSchema = z.object({
   name: z.string().trim().min(1, "Name is required and cannot be empty"),
   scope: z.enum(API_KEY_SCOPES).default("full"),
-  expiresAt: z.string().nullable().optional().transform(val => 
-    val && val.trim() ? val : null
-  ),
+  expiresAt: z.union([
+    z.literal("").transform(() => null),
+    z.string().trim().datetime({ offset: true }).transform(val => val),
+  ]).optional().nullable(),
 });
 
 export async function registerRoutes(app: Express): Promise<Server> {
