@@ -9,7 +9,7 @@
 
 **Phase 3 (Complete)**: Safety engine with risk scoring system, content safety validation (7 check types), publishing pattern analysis for detecting suspicious behavior, RSS pinger integration (Pingomatic/Google/Bing), and advanced indexing strategies with staggered submissions and intelligent queuing.
 
-**Phase 5 (Complete)**: Admin authentication and external API integration with Replit Auth (Google/GitHub/email login), complete route protection, API key management with SHA-256 hashed storage, four external API endpoints for 4 Minute SEO integration, and whitelist-based DTO sanitization layer preventing credential leakage.
+**Phase 5 (Complete)**: Admin authentication and external API integration with Replit Auth (Google/GitHub/email login), complete route protection, API key management with SHA-256 hashed storage, four external API endpoints for 4 Minute SEO integration, whitelist-based DTO sanitization layer preventing credential leakage, comprehensive webhook system with HMAC-SHA256 signatures, durable retry mechanism with background poller (60s interval), race condition prevention, and exponential backoff.
 
 ## User Preferences
 Preferred communication style: Simple, everyday language.
@@ -33,6 +33,8 @@ The frontend is built with **React** and **TypeScript**, using **Vite** for tool
 - `/rss-pings` (RSS pinger history and statistics - auth protected)
 - `/indexing` (IndexNow configuration and queue management - auth protected)
 - `/api-keys` (API key management for external integrations - auth protected)
+- `/webhooks` (Webhook configuration and delivery log viewer - auth protected)
+- `/api-docs` (Interactive API documentation with code examples - auth protected)
 
 ### Backend Architecture
 The backend uses **Node.js** with **Express** and **TypeScript**. **Drizzle ORM** manages database interactions with **Neon serverless PostgreSQL**. **Zod** handles schema validation, and **BullMQ** with **Redis** manages job queues.

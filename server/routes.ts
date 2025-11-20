@@ -164,6 +164,142 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // ========================================
+  // WEBHOOK ROUTES (Admin Only)
+  // ========================================
+
+  // Get all webhooks
+  app.get("/api/webhooks", isAuthenticated, async (req, res) => {
+    try {
+      const webhooks = await storage.getAllWebhooks();
+      res.json(webhooks);
+    } catch (error) {
+      console.error("Error fetching webhooks:", error);
+      res.status(500).json({ message: "Failed to fetch webhooks" });
+    }
+  });
+
+  // Get webhook by ID
+  app.get("/api/webhooks/:id", isAuthenticated, async (req, res) => {
+    try {
+      const webhook = await storage.getWebhookById(req.params.id);
+      if (!webhook) {
+        return res.status(404).json({ message: "Webhook not found" });
+      }
+      res.json(webhook);
+    } catch (error) {
+      console.error("Error fetching webhook:", error);
+      res.status(500).json({ message: "Failed to fetch webhook" });
+    }
+  });
+
+  // Create webhook
+  app.post("/api/webhooks", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const validated = insertWebhookConfigSchema.parse({
+        ...req.body,
+        createdBy: userId,
+      });
+      
+      const webhook = await storage.createWebhook(validated);
+      res.status(201).json(webhook);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      console.error("Error creating webhook:", error);
+      res.status(500).json({ message: "Failed to create webhook" });
+    }
+  });
+
+  // Update webhook
+  app.patch("/api/webhooks/:id", isAuthenticated, async (req, res) => {
+    try {
+      const validated = insertWebhookConfigSchema.partial().parse(req.body);
+      const updated = await storage.updateWebhook(req.params.id, validated);
+      
+      if (!updated) {
+        return res.status(404).json({ message: "Webhook not found" });
+      }
+      
+      res.json(updated);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: fromZodError(error).message });
+      }
+      console.error("Error updating webhook:", error);
+      res.status(500).json({ message: "Failed to update webhook" });
+    }
+  });
+
+  // Delete webhook
+  app.delete("/api/webhooks/:id", isAuthenticated, async (req, res) => {
+    try {
+      await storage.deleteWebhook(req.params.id);
+      res.status(204).send();
+    } catch (error) {
+      console.error("Error deleting webhook:", error);
+      res.status(500).json({ message: "Failed to delete webhook" });
+    }
+  });
+
+  // Get webhook deliveries
+  app.get("/api/webhooks/:id/deliveries", isAuthenticated, async (req, res) => {
+    try {
+      const limit = req.query.limit ? parseInt(req.query.limit as string) : 50;
+      const deliveries = await storage.getWebhookDeliveries(req.params.id, limit);
+      res.json(deliveries);
+    } catch (error) {
+      console.error("Error fetching webhook deliveries:", error);
+      res.status(500).json({ message: "Failed to fetch deliveries" });
+    }
+  });
+
+  // Get recent webhook deliveries (all webhooks)
+  app.get("/api/webhook-deliveries/recent", isAuthenticated, async (req, res) => {
+    try {
+      const limit = req.query.limit ? parseInt(req.query.limit as string) : 100;
+      const deliveries = await storage.getRecentWebhookDeliveries(limit);
+      res.json(deliveries);
+    } catch (error) {
+      console.error("Error fetching recent deliveries:", error);
+      res.status(500).json({ message: "Failed to fetch deliveries" });
+    }
+  });
+
+  // Manual webhook trigger (test endpoint)
+  app.post("/api/webhooks/:id/test", isAuthenticated, async (req: any, res) => {
+    try {
+      const webhook = await storage.getWebhookById(req.params.id);
+      if (!webhook) {
+        return res.status(404).json({ message: "Webhook not found" });
+      }
+      
+      const userId = req.user.claims.sub;
+      
+      // Create test payload
+      const testPayload = {
+        event: "test.webhook",
+        timestamp: new Date().toISOString(),
+        data: {
+          message: "This is a test webhook delivery",
+          triggeredBy: userId,
+        },
+      };
+      
+      // Trigger webhook delivery (fire and forget)
+      import("./webhookDelivery").then(({ deliverTestWebhook }) => {
+        deliverTestWebhook(webhook, testPayload).catch(console.error);
+      });
+      
+      res.json({ message: "Test webhook triggered successfully" });
+    } catch (error) {
+      console.error("Error triggering test webhook:", error);
+      res.status(500).json({ message: "Failed to trigger test webhook" });
+    }
+  });
+
   // ===== EXTERNAL API ENDPOINTS (4 Minute SEO Integration) =====
   app.post("/api/external/campaigns", requireApiKey, async (req, res) => {
     try {

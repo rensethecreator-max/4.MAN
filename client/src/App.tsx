@@ -23,6 +23,8 @@ import Patterns from "@/pages/patterns";
 import SupportHub from "@/pages/support-hub";
 import Diagnostics from "@/pages/diagnostics";
 import ApiKeys from "@/pages/api-keys";
+import Webhooks from "@/pages/webhooks";
+import ApiDocsPage from "@/pages/api-docs";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -79,6 +81,8 @@ function Router() {
                 <Route path="/diagnostics" component={Diagnostics} />
                 <Route path="/support-hub" component={SupportHub} />
                 <Route path="/api-keys" component={ApiKeys} />
+                <Route path="/webhooks" component={Webhooks} />
+                <Route path="/api-docs" component={ApiDocsPage} />
                 <Route component={NotFound} />
               </Switch>
             </div>

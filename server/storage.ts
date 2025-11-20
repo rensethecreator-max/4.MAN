@@ -67,7 +67,7 @@ import {
   type FleetHealthMetrics,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and, sql, isNotNull, like, inArray } from "drizzle-orm";
+import { eq, desc, asc, and, sql, isNotNull, like, inArray } from "drizzle-orm";
 import { enqueueJob, enqueueMultipleJobs } from "./queue/publish-queue";
 import { isQueueEnabled } from "./queue/config";
 
@@ -263,12 +263,21 @@ export interface IStorage {
   // Webhook Deliveries
   getWebhookDeliveries(webhookConfigId?: string, limit?: number): Promise<WebhookDelivery[]>;
   getWebhookDeliveryById(id: string): Promise<WebhookDelivery | undefined>;
+  getRecentWebhookDeliveries(limit?: number): Promise<WebhookDelivery[]>;
+  getPendingWebhookDeliveries(): Promise<WebhookDelivery[]>;
   getWebhookStats(webhookConfigId: string): Promise<{
     totalDeliveries: number;
     successCount: number;
     failureCount: number;
     successRate: number;
   }>;
+
+  // Webhook CRUD (Convenience aliases for config methods)
+  getAllWebhooks(): Promise<WebhookConfig[]>;
+  getWebhookById(id: string): Promise<WebhookConfig | undefined>;
+  createWebhook(data: InsertWebhookConfig): Promise<WebhookConfig>;
+  updateWebhook(id: string, data: Partial<WebhookConfig>): Promise<WebhookConfig | undefined>;
+  deleteWebhook(id: string): Promise<void>;
 }
 
 /**
@@ -2170,6 +2179,50 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
       failureCount,
       successRate,
     };
+  }
+
+  async getPendingWebhookDeliveries(): Promise<WebhookDelivery[]> {
+    // Get all pending deliveries with nextRetryAt in the past (stale retries)
+    return await db
+      .select()
+      .from(webhookDeliveries)
+      .where(
+        and(
+          eq(webhookDeliveries.status, "pending"),
+          isNotNull(webhookDeliveries.nextRetryAt),
+          sql`${webhookDeliveries.nextRetryAt} <= NOW()`
+        )
+      )
+      .orderBy(asc(webhookDeliveries.nextRetryAt));
+  }
+
+  async getRecentWebhookDeliveries(limit: number = 100): Promise<WebhookDelivery[]> {
+    return await db
+      .select()
+      .from(webhookDeliveries)
+      .orderBy(desc(webhookDeliveries.createdAt))
+      .limit(limit);
+  }
+
+  // Webhook CRUD (Convenience aliases)
+  async getAllWebhooks(): Promise<WebhookConfig[]> {
+    return await this.getAllWebhookConfigs();
+  }
+
+  async getWebhookById(id: string): Promise<WebhookConfig | undefined> {
+    return await this.getWebhookConfigById(id);
+  }
+
+  async createWebhook(data: InsertWebhookConfig): Promise<WebhookConfig> {
+    return await this.createWebhookConfig(data);
+  }
+
+  async updateWebhook(id: string, data: Partial<WebhookConfig>): Promise<WebhookConfig | undefined> {
+    return await this.updateWebhookConfig(id, data);
+  }
+
+  async deleteWebhook(id: string): Promise<void> {
+    return await this.deleteWebhookConfig(id);
   }
 }
 

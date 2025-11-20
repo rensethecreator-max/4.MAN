@@ -6,6 +6,7 @@ import { closeRedisConnections } from "./queue/config";
 import { closeQueue } from "./queue/publish-queue";
 import { indexingQueue } from "./indexing/indexing-queue";
 import { storage } from "./storage";
+import { startWebhookRetryPoller, stopWebhookRetryPoller } from "./webhookDelivery";
 
 const app = express();
 
@@ -67,6 +68,14 @@ app.use((req, res, next) => {
   } catch (error) {
     console.error("[Queue] Failed to initialize worker:", error instanceof Error ? error.message : error);
     log("[Queue] Continuing without queue system - jobs will need manual processing");
+  }
+
+  // Start webhook retry poller to handle stale retries after server restarts
+  try {
+    log("[WebhookDelivery] Starting retry poller...");
+    startWebhookRetryPoller();
+  } catch (error) {
+    console.error("[WebhookDelivery] Failed to start retry poller:", error);
   }
 
   const server = await registerRoutes(app);
@@ -248,6 +257,9 @@ app.use((req, res, next) => {
   const shutdown = async () => {
     log("Shutting down gracefully...");
     try {
+      // Stop webhook retry poller
+      stopWebhookRetryPoller();
+      
       // Stop background queue processor
       if (queueProcessorInterval) {
         clearInterval(queueProcessorInterval);
