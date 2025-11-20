@@ -8,6 +8,7 @@ import { indexingConfig, type IndexingProvider } from "./indexing/config";
 import { indexingQueue } from "./indexing/indexing-queue";
 import { pingMultipleServices, constructFeedUrl, extractBlogInfo } from "./rss/pinger-client";
 import type { RssPingService } from "@shared/schema";
+import { triggerJobWebhook } from "./webhookDelivery";
 
 const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 1000; // 1 second
@@ -277,6 +278,14 @@ export async function processPublishJob(jobId: string): Promise<void> {
           // Update campaign status
           await storage.updateCampaignStatus(contentItem.campaignId);
 
+          // Trigger webhook for job completion (fire-and-forget)
+          const updatedJob = await storage.getPublishJob(jobId);
+          if (updatedJob) {
+            triggerJobWebhook(updatedJob, 'job.completed').catch(err => {
+              console.error(`[JobProcessor] Failed to trigger webhook for job ${jobId}:`, err);
+            });
+          }
+
           // Auto-update risk scores (fire-and-forget to avoid blocking job completion)
           storage.calculateEngineRiskScore(engine.id)
             .then(score => storage.updateEngineRiskScore(engine.id, score))
@@ -430,6 +439,14 @@ export async function processPublishJob(jobId: string): Promise<void> {
 
   // Update campaign status
   await storage.updateCampaignStatus(contentItem.campaignId);
+
+  // Trigger webhook for job failure (fire-and-forget)
+  const updatedJob = await storage.getPublishJob(jobId);
+  if (updatedJob) {
+    triggerJobWebhook(updatedJob, 'job.failed').catch(err => {
+      console.error(`[JobProcessor] Failed to trigger webhook for job ${jobId}:`, err);
+    });
+  }
 
   // Auto-update risk scores after failure (fire-and-forget)
   storage.calculateEngineRiskScore(engine.id)

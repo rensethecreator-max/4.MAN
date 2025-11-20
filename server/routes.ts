@@ -17,9 +17,12 @@ import {
   insertRssPingSchema,
   insertSupportConversationSchema,
   insertSupportMessageSchema,
+  insertWebhookConfigSchema,
   API_KEY_SCOPES,
   type EngineType,
   type RssPingService,
+  type WebhookConfig,
+  type WebhookDelivery,
   RSS_PING_SERVICES,
 } from "@shared/schema";
 import { openai, AI_MODEL } from "./support/openai-client";
@@ -44,6 +47,7 @@ import { detectIssues } from "./diagnostics/detector";
 import { interpretIssue } from "./diagnostics/interpreter";
 import { repair } from "./diagnostics/repair";
 import { z } from "zod";
+import { fromZodError } from "zod-validation-error";
 import { toExternalContent, toExternalJob, toExternalCampaignResponse, toExternalContentResponse } from "./dto/external";
 
 // Dedicated request validation schema (not for database insert)

@@ -18,6 +18,8 @@ import {
   systemAlerts,
   copilotAnalyses,
   apiKeys,
+  webhookConfigs,
+  webhookDeliveries,
   type User,
   type UpsertUser,
   type Engine, 
@@ -56,6 +58,10 @@ import {
   type InsertCopilotAnalysis,
   type ApiKey,
   type InsertApiKey,
+  type WebhookConfig,
+  type InsertWebhookConfig,
+  type WebhookDelivery,
+  type InsertWebhookDelivery,
   type DashboardStats,
   type PublishedContent,
   type FleetHealthMetrics,
@@ -241,6 +247,28 @@ export interface IStorage {
   getApiKeyByHash(keyHash: string): Promise<ApiKey | undefined>;
   updateApiKeyUsage(id: string): Promise<void>;
   revokeApiKey(id: string, revokedBy: string): Promise<void>;
+
+  // Webhook operations
+  getActiveWebhooksByEvent(eventType: string): Promise<WebhookConfig[]>;
+  createWebhookDelivery(data: InsertWebhookDelivery): Promise<WebhookDelivery>;
+  updateWebhookDelivery(id: string, data: Partial<WebhookDelivery>): Promise<void>;
+
+  // Webhook Config CRUD
+  getAllWebhookConfigs(): Promise<WebhookConfig[]>;
+  getWebhookConfigById(id: string): Promise<WebhookConfig | undefined>;
+  createWebhookConfig(config: InsertWebhookConfig): Promise<WebhookConfig>;
+  updateWebhookConfig(id: string, data: Partial<WebhookConfig>): Promise<WebhookConfig | undefined>;
+  deleteWebhookConfig(id: string): Promise<void>;
+
+  // Webhook Deliveries
+  getWebhookDeliveries(webhookConfigId?: string, limit?: number): Promise<WebhookDelivery[]>;
+  getWebhookDeliveryById(id: string): Promise<WebhookDelivery | undefined>;
+  getWebhookStats(webhookConfigId: string): Promise<{
+    totalDeliveries: number;
+    successCount: number;
+    failureCount: number;
+    successRate: number;
+  }>;
 }
 
 /**
@@ -828,7 +856,7 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
 
   async getJobWithRelations(jobId: string): Promise<{
     job: PublishJob;
-    content: { id: string; campaignId: string; title: string; content: string; slug: string | null; createdAt: Date };
+    content: ContentItem;
     engine: Engine | undefined;
   } | null> {
     const result = await db
@@ -2028,6 +2056,120 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
         revokedBy,
       })
       .where(eq(apiKeys.id, id));
+  }
+
+  // Webhook operations
+  async getActiveWebhooksByEvent(eventType: string): Promise<WebhookConfig[]> {
+    const configs = await db
+      .select()
+      .from(webhookConfigs)
+      .where(
+        and(
+          eq(webhookConfigs.isActive, true),
+          sql`${eventType} = ANY(${webhookConfigs.events})`
+        )
+      );
+    return configs;
+  }
+
+  async createWebhookDelivery(data: InsertWebhookDelivery): Promise<WebhookDelivery> {
+    const [delivery] = await db
+      .insert(webhookDeliveries)
+      .values(data)
+      .returning();
+    return delivery;
+  }
+
+  async updateWebhookDelivery(id: string, data: Partial<WebhookDelivery>): Promise<void> {
+    await db
+      .update(webhookDeliveries)
+      .set(data)
+      .where(eq(webhookDeliveries.id, id));
+  }
+
+  // Webhook Config CRUD
+  async getAllWebhookConfigs(): Promise<WebhookConfig[]> {
+    return await db
+      .select()
+      .from(webhookConfigs)
+      .orderBy(desc(webhookConfigs.createdAt));
+  }
+
+  async getWebhookConfigById(id: string): Promise<WebhookConfig | undefined> {
+    const [config] = await db
+      .select()
+      .from(webhookConfigs)
+      .where(eq(webhookConfigs.id, id));
+    return config || undefined;
+  }
+
+  async createWebhookConfig(config: InsertWebhookConfig): Promise<WebhookConfig> {
+    const [created] = await db
+      .insert(webhookConfigs)
+      .values(config)
+      .returning();
+    return created;
+  }
+
+  async updateWebhookConfig(id: string, data: Partial<WebhookConfig>): Promise<WebhookConfig | undefined> {
+    const [updated] = await db
+      .update(webhookConfigs)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(webhookConfigs.id, id))
+      .returning();
+    return updated || undefined;
+  }
+
+  async deleteWebhookConfig(id: string): Promise<void> {
+    await db
+      .delete(webhookConfigs)
+      .where(eq(webhookConfigs.id, id));
+  }
+
+  // Webhook Deliveries
+  async getWebhookDeliveries(webhookConfigId?: string, limit: number = 50): Promise<WebhookDelivery[]> {
+    let query = db.select().from(webhookDeliveries);
+
+    if (webhookConfigId) {
+      query = query.where(eq(webhookDeliveries.webhookConfigId, webhookConfigId)) as any;
+    }
+
+    query = query.orderBy(desc(webhookDeliveries.createdAt)) as any;
+    query = query.limit(limit) as any;
+
+    return await query;
+  }
+
+  async getWebhookDeliveryById(id: string): Promise<WebhookDelivery | undefined> {
+    const [delivery] = await db
+      .select()
+      .from(webhookDeliveries)
+      .where(eq(webhookDeliveries.id, id));
+    return delivery || undefined;
+  }
+
+  async getWebhookStats(webhookConfigId: string): Promise<{
+    totalDeliveries: number;
+    successCount: number;
+    failureCount: number;
+    successRate: number;
+  }> {
+    const deliveries = await db
+      .select()
+      .from(webhookDeliveries)
+      .where(eq(webhookDeliveries.webhookConfigId, webhookConfigId));
+
+    const totalDeliveries = deliveries.length;
+    const successCount = deliveries.filter(d => d.status === "success").length;
+    const failureCount = deliveries.filter(d => d.status === "failed").length;
+    const successRate = totalDeliveries > 0 ? (successCount / totalDeliveries) * 100 : 0;
+
+    return {
+      totalDeliveries,
+      successCount,
+      failureCount,
+      successRate,
+    };
   }
 }
 
