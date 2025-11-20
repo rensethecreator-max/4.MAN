@@ -9,6 +9,8 @@
 
 **Phase 3 (Complete)**: Safety engine with risk scoring system, content safety validation (7 check types), publishing pattern analysis for detecting suspicious behavior, RSS pinger integration (Pingomatic/Google/Bing), and advanced indexing strategies with staggered submissions and intelligent queuing.
 
+**Phase 5 (Complete)**: Admin authentication and external API integration with Replit Auth (Google/GitHub/email login), complete route protection, API key management with SHA-256 hashed storage, four external API endpoints for 4 Minute SEO integration, and whitelist-based DTO sanitization layer preventing credential leakage.
+
 ## User Preferences
 Preferred communication style: Simple, everyday language.
 
@@ -18,17 +20,19 @@ Preferred communication style: Simple, everyday language.
 The frontend is built with **React** and **TypeScript**, using **Vite** for tooling, **Wouter** for routing, and **TanStack Query** for server state management. The design adheres to a **Linear/Vercel dashboard aesthetic** for operational efficiency, leveraging **shadcn/ui** (built on Radix UI) and **Tailwind CSS** for styling. The theming supports light/dark modes with custom CSS variables and uses the Inter font. State management prioritizes server state via TanStack Query with minimal global client state.
 
 **Routing Structure:**
-- `/` (Dashboard)
-- `/engines` (Engine management with bulk import, cloning, batch operations)
-- `/domains` (Domain configuration with bulk assignment)
-- `/campaigns` (Campaign management)
-- `/content` (Content item management with safety checks)
-- `/jobs` (Publishing job status with RSS ping tracking)
-- `/fleet-health` (Fleet performance analytics and monitoring)
-- `/safety-checks` (Content safety validation history)
-- `/patterns` (Publishing pattern analysis and anomaly detection)
-- `/rss-pings` (RSS pinger history and statistics)
-- `/indexing` (IndexNow configuration and queue management)
+- `/` (Landing page with login)
+- `/dashboard` (Main dashboard - auth protected)
+- `/engines` (Engine management with bulk import, cloning, batch operations - auth protected)
+- `/domains` (Domain configuration with bulk assignment - auth protected)
+- `/campaigns` (Campaign management - auth protected)
+- `/content` (Content item management with safety checks - auth protected)
+- `/jobs` (Publishing job status with RSS ping tracking - auth protected)
+- `/fleet-health` (Fleet performance analytics and monitoring - auth protected)
+- `/safety-checks` (Content safety validation history - auth protected)
+- `/patterns` (Publishing pattern analysis and anomaly detection - auth protected)
+- `/rss-pings` (RSS pinger history and statistics - auth protected)
+- `/indexing` (IndexNow configuration and queue management - auth protected)
+- `/api-keys` (API key management for external integrations - auth protected)
 
 ### Backend Architecture
 The backend uses **Node.js** with **Express** and **TypeScript**. **Drizzle ORM** manages database interactions with **Neon serverless PostgreSQL**. **Zod** handles schema validation, and **BullMQ** with **Redis** manages job queues.
@@ -68,6 +72,11 @@ An `IStorage` interface abstracts database logic. It supports transactions via D
 - **Pending Index URLs:** Queue for staggered/batched IndexNow submissions.
 - **RSS Pings:** Logs RSS pinger submissions to Pingomatic, Google, and Bing with success tracking.
 
+*Authentication & Security Tables:*
+- **Sessions:** Replit Auth session storage with expiration tracking.
+- **Users:** Admin user profiles with email, names, profile images, and timestamps.
+- **API Keys:** External integration keys with SHA-256 hashed storage, scopes, expiration (ISO 8601), revocation status, and usage tracking.
+
 **Relations:** All tables are interconnected via foreign keys to ensure data integrity and enable comprehensive analytics across the publishing pipeline.
 
 ### Core Features
@@ -90,6 +99,17 @@ An `IStorage` interface abstracts database logic. It supports transactions via D
 - **Publishing Pattern Analysis:** Detects burst patterns (5+ posts in 5 min), suspicious timing (exact intervals, same time patterns), nighttime/weekend activity. Provides recommendations for safer publishing schedules.
 - **RSS Pinger Integration:** Automatic XML-RPC pinging to Pingomatic, Google Blog Search, and Bing Webmaster after successful publishes. Fire-and-forget pattern with per-engine configuration.
 - **Advanced Indexing Strategies:** Three strategies (immediate, staggered, batched) with configurable batch sizes (1-1000 URLs), random delays (5-30s), persistent queue with background processor (5-minute intervals), and retry logic with exponential backoff.
+
+**Phase 5 - Authentication & External API:**
+- **Replit Auth Integration:** Google, GitHub, and email authentication for admin access. Session-based auth with 30-day TTL, secure httpOnly cookies, and dynamic callback URLs for dev/production environments.
+- **Route Protection:** All 70+ administrative routes protected with isAuthenticated middleware. UI components (sidebar, header, chat) only render when authenticated. Logout clears TanStack Query cache.
+- **API Key Management:** SHA-256 hashed storage for API keys, ISO 8601 datetime validation for expiration, revocation tracking, and usage monitoring. Admin UI for creating/managing keys with copy-to-clipboard functionality.
+- **External API Endpoints:** Four production-ready endpoints for 4 Minute SEO integration with requireApiKey middleware:
+  - POST /api/external/campaigns - Create campaign with bulk content and auto-publish
+  - POST /api/external/campaigns/:id/content - Add content to existing campaign
+  - GET /api/external/campaigns/:id/status - Campaign progress and statistics
+  - GET /api/external/jobs/:id - Individual job status and published URL
+- **Whitelist-Based DTO Sanitization:** Centralized security layer (server/dto/external.ts) with explicit field whitelists prevents credential leakage through external APIs. ContentItem htmlBody → content mapping, PublishJob limited to 11 safe fields, Engine limited to 5 safe fields (excludes authJson, baseUrl, rate limits).
 
 ## External Dependencies
 
