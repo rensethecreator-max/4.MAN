@@ -98,21 +98,21 @@ export default function FloatingChat() {
 
   return (
     <>
-      {/* Floating Chat Button */}
+      {/* Floating Chat Button - Lower Right Corner */}
       {!isOpen && (
         <Button
           size="icon"
-          className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 h-12 w-12 sm:h-14 sm:w-14 rounded-full shadow-lg z-50"
+          className="fixed bottom-6 right-6 h-14 w-14 rounded-full shadow-lg z-50"
           onClick={() => setIsOpen(true)}
           data-testid="button-open-chat"
         >
-          <MessageCircle className="h-5 w-5 sm:h-6 sm:w-6" />
+          <MessageCircle className="h-6 w-6" />
         </Button>
       )}
 
-      {/* Chat Drawer */}
+      {/* Chat Drawer - Lower Right Corner */}
       {isOpen && (
-        <Card className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 w-[calc(100vw-2rem)] sm:w-96 h-[500px] max-w-md shadow-2xl z-50 flex flex-col overflow-hidden">
+        <Card className="fixed bottom-6 right-6 w-[calc(100vw-3rem)] sm:w-96 h-[500px] max-w-md shadow-2xl z-50 flex flex-col overflow-hidden">
           <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-4 border-b border-border">
             <CardTitle className="text-lg font-semibold">AI Support</CardTitle>
             <Button
