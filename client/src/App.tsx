@@ -82,6 +82,7 @@ function Router() {
             <div className="max-w-7xl mx-auto px-8 py-8">
               <Switch>
                 <Route path="/" component={Dashboard} />
+                <Route path="/dashboard" component={Dashboard} />
                 <Route path="/engines" component={Engines} />
                 <Route path="/domains" component={Domains} />
                 <Route path="/campaigns" component={Campaigns} />
