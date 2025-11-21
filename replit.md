@@ -102,7 +102,7 @@ An `IStorage` interface abstracts database logic. It supports transactions via D
 - **RSS Pinger Integration:** Automatic XML-RPC pinging to Pingomatic, Google Blog Search, and Bing Webmaster after successful publishes. Fire-and-forget pattern with per-engine configuration.
 - **Advanced Indexing Strategies:** Three strategies (immediate, staggered, batched) with configurable batch sizes (1-1000 URLs), random delays (5-30s), persistent queue with background processor (5-minute intervals), and retry logic with exponential backoff.
 
-**Phase 5 - Authentication & External API:**
+**Phase 5 - Authentication & External API (COMPLETE):**
 - **Replit Auth Integration:** Google, GitHub, and email authentication for admin access. Session-based auth with 30-day TTL, secure httpOnly cookies, and dynamic callback URLs for dev/production environments.
 - **Route Protection:** All 70+ administrative routes protected with isAuthenticated middleware. UI components (sidebar, header, chat) only render when authenticated. Logout clears TanStack Query cache.
 - **API Key Management:** SHA-256 hashed storage for API keys, ISO 8601 datetime validation for expiration, revocation tracking, and usage monitoring. Admin UI for creating/managing keys with copy-to-clipboard functionality.
@@ -112,6 +112,16 @@ An `IStorage` interface abstracts database logic. It supports transactions via D
   - GET /api/external/campaigns/:id/status - Campaign progress and statistics
   - GET /api/external/jobs/:id - Individual job status and published URL
 - **Whitelist-Based DTO Sanitization:** Centralized security layer (server/dto/external.ts) with explicit field whitelists prevents credential leakage through external APIs. ContentItem htmlBody → content mapping, PublishJob limited to 11 safe fields, Engine limited to 5 safe fields (excludes authJson, baseUrl, rate limits).
+- **Production Webhook System:** Complete webhook delivery infrastructure with HMAC-SHA256 signature verification, durable retry mechanism (in-memory setTimeout + database poller), exponential backoff, race condition prevention, and comprehensive delivery logging. Supports 4 event types (job.completed, job.failed, campaign.completed, campaign.failed) with configurable retry settings and timeout handling.
+
+## Documentation
+
+Comprehensive integration documentation for 4 Minute SEO and external systems:
+
+- **[Integration Guide](docs/integration-guide.md)** - Step-by-step setup instructions for integrating 4 Minute SEO with 4.MAN, including API key generation, webhook configuration, and usage examples
+- **[API Reference](docs/api-reference.md)** - Complete external API documentation with all endpoints, request/response schemas, and code examples in cURL, JavaScript, and Python
+- **[Webhook Guide](docs/webhook-guide.md)** - Webhook configuration, HMAC signature verification examples (Node.js, Python, PHP, Ruby), event handling, and troubleshooting
+- **[System Overview](docs/system-overview.md)** - High-level architecture explanation covering the 4 Minute SEO + 4.MAN integration flow, publishing platforms, safety features, and scalability
 
 ## External Dependencies
 
