@@ -509,7 +509,7 @@ function WebhookForm({
 
 function WebhookDeliveries({ webhookId }: { webhookId: string }) {
   const { data: deliveries = [], isLoading } = useQuery<WebhookDelivery[]>({
-    queryKey: ["/api/webhooks", webhookId, "deliveries"],
+    queryKey: [`/api/webhooks/${webhookId}/deliveries`],
   });
 
   if (isLoading) {

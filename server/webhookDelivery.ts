@@ -281,9 +281,13 @@ async function processStaleRetries(): Promise<void> {
 
     // Process each stale delivery
     for (const delivery of staleDeliveries) {
+      // Declare variables outside try block so they're accessible in catch
+      let config: WebhookConfig | null = null;
+      let nextAttempt = 0;
+      
       try {
         // Get the webhook config
-        const config = await storage.getWebhookConfigById(delivery.webhookConfigId);
+        config = await storage.getWebhookConfigById(delivery.webhookConfigId);
         
         if (!config || !config.isActive) {
           // Config disabled or deleted - mark delivery as failed
@@ -300,7 +304,7 @@ async function processStaleRetries(): Promise<void> {
 
         // Calculate and persist next attempt number BEFORE calling deliverWebhook
         // This ensures attempt counter progresses even if deliverWebhook throws early
-        const nextAttempt = (delivery.attempt ?? 0) + 1;
+        nextAttempt = (delivery.attempt ?? 0) + 1;
         
         // Mark delivery as in-flight by clearing nextRetryAt
         // This prevents overlapping poller runs from processing the same delivery twice
@@ -325,7 +329,7 @@ async function processStaleRetries(): Promise<void> {
         // Defensive handling: If deliverWebhook throws before completing, restore nextRetryAt
         // This ensures delivery isn't stuck in limbo with nextRetryAt=null
         try {
-          if (nextAttempt <= config.maxRetries) {
+          if (config && nextAttempt > 0 && nextAttempt <= config.maxRetries) {
             // Schedule retry with exponential backoff
             const retryDelay = config.retryDelaySeconds * 1000 * nextAttempt;
             await storage.updateWebhookDelivery(delivery.id, {
@@ -334,7 +338,7 @@ async function processStaleRetries(): Promise<void> {
             });
             console.log(`[WebhookDelivery] Scheduled retry for delivery ${delivery.id} (attempt ${nextAttempt})`);
           } else {
-            // No more retries - mark as failed
+            // No more retries or config missing - mark as failed
             await storage.updateWebhookDelivery(delivery.id, {
               status: 'failed',
               nextRetryAt: null,
