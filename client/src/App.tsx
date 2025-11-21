@@ -1,3 +1,4 @@
+import { useState, useEffect } from "react";
 import { Switch, Route } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -7,7 +8,9 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { ThemeProvider } from "@/components/theme-provider";
 import FloatingChat from "@/components/floating-chat";
+import OnboardingWizard from "@/components/onboarding-wizard";
 import { useAuth } from "@/hooks/useAuth";
+import { shouldShowOnboarding } from "@/lib/onboarding";
 import Landing from "@/pages/landing";
 import Dashboard from "@/pages/dashboard";
 import Engines from "@/pages/engines";
@@ -29,6 +32,17 @@ import NotFound from "@/pages/not-found";
 
 function Router() {
   const { isAuthenticated, isLoading } = useAuth();
+  const [showOnboarding, setShowOnboarding] = useState(false);
+
+  // Auto-launch onboarding on first visit (after authentication loads)
+  useEffect(() => {
+    if (isAuthenticated && !isLoading && shouldShowOnboarding()) {
+      // Small delay to ensure UI is fully loaded
+      setTimeout(() => {
+        setShowOnboarding(true);
+      }, 500);
+    }
+  }, [isAuthenticated, isLoading]);
   
   const sidebarStyle = {
     "--sidebar-width": "16rem",
@@ -90,6 +104,7 @@ function Router() {
         </div>
       </div>
       <FloatingChat />
+      <OnboardingWizard open={showOnboarding} onClose={() => setShowOnboarding(false)} />
     </SidebarProvider>
   );
 }

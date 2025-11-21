@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Activity, CheckCircle2, AlertCircle, TrendingUp, Link, CheckCircle } from "lucide-react";
 import type { DashboardStats, PublishJob } from "@shared/schema";
+import OnboardingChecklist from "@/components/onboarding-checklist";
 
 export default function Dashboard() {
   const { data: stats, isLoading: statsLoading } = useQuery<DashboardStats>({
@@ -59,6 +60,31 @@ export default function Dashboard() {
         <p className="text-sm text-muted-foreground mt-1">
           Monitor your publishing network at a glance
         </p>
+      </div>
+
+      {/* Onboarding Checklist */}
+      <div className="grid gap-6 md:grid-cols-3">
+        <div className="md:col-span-1">
+          <OnboardingChecklist compact />
+        </div>
+        <div className="md:col-span-2">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Quick Actions</CardTitle>
+            </CardHeader>
+            <CardContent className="grid gap-3">
+              <p className="text-sm text-muted-foreground">
+                Use the checklist to set up your publishers, or jump straight to:
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <a href="/engines" className="text-sm text-primary hover:underline">→ Add Engines</a>
+                <a href="/domains" className="text-sm text-primary hover:underline">→ Manage Domains</a>
+                <a href="/campaigns" className="text-sm text-primary hover:underline">→ Create Campaign</a>
+                <a href="/fleet-health" className="text-sm text-primary hover:underline">→ View Fleet Health</a>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
       </div>
 
       {/* Stats Grid */}
