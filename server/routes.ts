@@ -18,6 +18,7 @@ import {
   insertSupportConversationSchema,
   insertSupportMessageSchema,
   insertWebhookConfigSchema,
+  insertDistributionTemplateSchema,
   API_KEY_SCOPES,
   type EngineType,
   type RssPingService,
@@ -93,6 +94,9 @@ const addContentExternalSchema = z.object({
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication
   await setupAuth(app);
+
+  // Seed built-in distribution templates
+  await storage.seedBuiltInTemplates();
 
   // Auth user endpoint
   app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
@@ -2562,6 +2566,83 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(repairs);
     } catch (error: any) {
       console.error("Diagnostics repairs error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ============ Distribution Templates ============
+
+  app.get("/api/distribution-templates", async (req, res) => {
+    try {
+      const templates = await storage.getAllDistributionTemplates();
+      res.json(templates);
+    } catch (error: any) {
+      console.error("Get distribution templates error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/distribution-templates/:id", async (req, res) => {
+    try {
+      const template = await storage.getDistributionTemplate(req.params.id);
+      if (!template) {
+        return res.status(404).json({ message: "Template not found" });
+      }
+      res.json(template);
+    } catch (error: any) {
+      console.error("Get distribution template error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/distribution-templates", isAuthenticated, async (req, res) => {
+    try {
+      const parsed = insertDistributionTemplateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: fromZodError(parsed.error).message });
+      }
+      const template = await storage.createDistributionTemplate(parsed.data);
+      res.status(201).json(template);
+    } catch (error: any) {
+      console.error("Create distribution template error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.patch("/api/distribution-templates/:id", isAuthenticated, async (req, res) => {
+    try {
+      const existing = await storage.getDistributionTemplate(req.params.id);
+      if (!existing) {
+        return res.status(404).json({ message: "Template not found" });
+      }
+      if (existing.isBuiltIn) {
+        return res.status(403).json({ message: "Cannot modify built-in templates" });
+      }
+      const parsed = insertDistributionTemplateSchema.partial().safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: fromZodError(parsed.error).message });
+      }
+      const updated = await storage.updateDistributionTemplate(req.params.id, parsed.data);
+      res.json(updated);
+    } catch (error: any) {
+      console.error("Update distribution template error:", error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/distribution-templates/:id", isAuthenticated, async (req, res) => {
+    try {
+      const existing = await storage.getDistributionTemplate(req.params.id);
+      if (!existing) {
+        return res.status(404).json({ message: "Template not found" });
+      }
+      if (existing.isBuiltIn) {
+        return res.status(403).json({ message: "Cannot delete built-in templates" });
+      }
+      await storage.deleteDistributionTemplate(req.params.id);
+      res.status(204).send();
+    } catch (error: any) {
+      console.error("Delete distribution template error:", error);
       res.status(500).json({ message: error.message });
     }
   });

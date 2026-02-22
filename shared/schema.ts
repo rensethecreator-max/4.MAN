@@ -195,12 +195,17 @@ export const campaigns = pgTable("campaigns", {
   totalItems: integer("total_items").notNull().default(0),
   completedItems: integer("completed_items").notNull().default(0),
   failedItems: integer("failed_items").notNull().default(0),
+  distributionTemplateId: varchar("distribution_template_id").references(() => distributionTemplates.id),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   startedAt: timestamp("started_at"),
   completedAt: timestamp("completed_at"),
 });
 
-export const campaignsRelations = relations(campaigns, ({ many }) => ({
+export const campaignsRelations = relations(campaigns, ({ one, many }) => ({
+  distributionTemplate: one(distributionTemplates, {
+    fields: [campaigns.distributionTemplateId],
+    references: [distributionTemplates.id],
+  }),
   contentItems: many(contentItems),
   safetyChecks: many(safetyChecks),
   diagnosticIssues: many(diagnosticIssues),
@@ -491,6 +496,24 @@ export const apiKeys = pgTable("api_keys", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
+// Distribution Template Types
+export const DISTRIBUTION_TEMPLATE_TYPES = ["all_telegraph", "aggressive", "balanced", "stealth", "wordpress_heavy", "custom"] as const;
+export type DistributionTemplateType = typeof DISTRIBUTION_TEMPLATE_TYPES[number];
+
+// Distribution Templates Table
+export const distributionTemplates = pgTable("distribution_templates", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  description: text("description"),
+  templateType: text("template_type").notNull().default("custom"),
+  isBuiltIn: boolean("is_built_in").notNull().default(false),
+  allocations: jsonb("allocations").notNull(),
+  maxConcurrency: integer("max_concurrency").notNull().default(5),
+  maxDailyTarget: integer("max_daily_target").notNull().default(10000),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 // Webhook Configurations Table
 export const webhookConfigs = pgTable("webhook_configs", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -745,6 +768,13 @@ export const insertCopilotAnalysisSchema = createInsertSchema(copilotAnalyses).o
   priority: z.enum(SUPPORT_PRIORITIES).optional(),
 });
 
+export const insertDistributionTemplateSchema = createInsertSchema(distributionTemplates).omit({
+  id: true,
+  createdAt: true,
+}).extend({
+  templateType: z.enum(DISTRIBUTION_TEMPLATE_TYPES),
+});
+
 export const insertOnboardingProgressSchema = createInsertSchema(onboardingProgress).omit({
   id: true,
   createdAt: true,
@@ -863,6 +893,9 @@ export type InsertWebhookConfig = z.infer<typeof insertWebhookConfigSchema>;
 
 export type WebhookDelivery = typeof webhookDeliveries.$inferSelect;
 export type InsertWebhookDelivery = z.infer<typeof insertWebhookDeliverySchema>;
+
+export type DistributionTemplate = typeof distributionTemplates.$inferSelect;
+export type InsertDistributionTemplate = z.infer<typeof insertDistributionTemplateSchema>;
 
 // Stats Type for Dashboard
 export type DashboardStats = {

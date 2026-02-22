@@ -1,4 +1,4 @@
-import { LayoutDashboard, Server, Globe, FolderKanban, FileText, Activity, Search, BarChart3, Shield, TrendingUp, Rss, LifeBuoy, Stethoscope, Key, Webhook, BookOpen, LogOut } from "lucide-react";
+import { LayoutDashboard, Server, Globe, FolderKanban, Layers, FileText, Activity, Search, BarChart3, Shield, TrendingUp, Rss, LifeBuoy, Stethoscope, Key, Webhook, BookOpen, LogOut } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -42,6 +42,11 @@ const menuItems = [
     title: "Campaigns",
     url: "/campaigns",
     icon: FolderKanban,
+  },
+  {
+    title: "Distribution",
+    url: "/distribution",
+    icon: Layers,
   },
   {
     title: "Content",

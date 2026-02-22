@@ -8,6 +8,7 @@
 - **Safety Engine:** Implements a risk scoring system, 7 types of content safety validation, publishing pattern analysis for anomaly detection, RSS pinger integration, and advanced indexing strategies.
 - **Authentication & External API:** Includes admin authentication via Replit Auth, comprehensive route protection, API key management, and robust webhook system with retry mechanisms for external integrations.
 - **User Onboarding:** Features an interactive 9-step onboarding wizard, progress tracking, and an onboarding checklist dashboard.
+- **Distribution Templates:** Pre-built strategy presets (All Telegraph, Aggressive, Balanced, Stealth, WordPress Heavy) for controlling platform distribution ratios. Campaigns can use templates for smart engine assignment based on platform allocation percentages.
 
 ## User Preferences
 Preferred communication style: Simple, everyday language.
@@ -30,6 +31,7 @@ The frontend is built with React and TypeScript, using Vite for tooling, Wouter 
 - `/patterns`: Publishing pattern analysis.
 - `/rss-pings`: RSS pinger history.
 - `/indexing`: IndexNow configuration.
+- `/distribution`: Distribution strategy templates.
 - `/api-keys`: API key management.
 - `/webhooks`: Webhook configuration.
 - `/api-docs`: Interactive API documentation.

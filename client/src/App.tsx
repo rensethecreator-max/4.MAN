@@ -28,6 +28,7 @@ import Diagnostics from "@/pages/diagnostics";
 import ApiKeys from "@/pages/api-keys";
 import Webhooks from "@/pages/webhooks";
 import ApiDocsPage from "@/pages/api-docs";
+import DistributionTemplates from "@/pages/distribution-templates";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -86,6 +87,7 @@ function Router() {
                 <Route path="/engines" component={Engines} />
                 <Route path="/domains" component={Domains} />
                 <Route path="/campaigns" component={Campaigns} />
+                <Route path="/distribution" component={DistributionTemplates} />
                 <Route path="/content" component={ContentItems} />
                 <Route path="/jobs" component={Jobs} />
                 <Route path="/indexing" component={Indexing} />

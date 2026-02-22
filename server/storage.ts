@@ -20,6 +20,7 @@ import {
   apiKeys,
   webhookConfigs,
   webhookDeliveries,
+  distributionTemplates,
   type User,
   type UpsertUser,
   type Engine, 
@@ -62,6 +63,8 @@ import {
   type InsertWebhookConfig,
   type WebhookDelivery,
   type InsertWebhookDelivery,
+  type DistributionTemplate,
+  type InsertDistributionTemplate,
   type DashboardStats,
   type PublishedContent,
   type FleetHealthMetrics,
@@ -278,6 +281,14 @@ export interface IStorage {
   createWebhook(data: InsertWebhookConfig): Promise<WebhookConfig>;
   updateWebhook(id: string, data: Partial<WebhookConfig>): Promise<WebhookConfig | undefined>;
   deleteWebhook(id: string): Promise<void>;
+
+  // Distribution Templates
+  getAllDistributionTemplates(): Promise<DistributionTemplate[]>;
+  getDistributionTemplate(id: string): Promise<DistributionTemplate | undefined>;
+  createDistributionTemplate(template: InsertDistributionTemplate): Promise<DistributionTemplate>;
+  updateDistributionTemplate(id: string, updates: Partial<InsertDistributionTemplate>): Promise<DistributionTemplate | undefined>;
+  deleteDistributionTemplate(id: string): Promise<void>;
+  seedBuiltInTemplates(): Promise<void>;
 }
 
 /**
@@ -516,23 +527,56 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
           const enginesPerContent = data.enginesPerContent || 1;
           const jobValues: InsertPublishJob[] = [];
 
-          // Round-robin assignment: distribute engines across content items
-          createdContentItems.forEach((contentItem) => {
-            for (let i = 0; i < enginesPerContent; i++) {
-              const engine = availableEngines[i % availableEngines.length];
-              jobValues.push({
-                contentItemId: contentItem.id,
-                engineId: engine.id,
-                status: "queued",
-              });
+          // Check if campaign has a distribution template
+          const templateId = data.campaign.distributionTemplateId;
+          let templateAllocations: Record<string, number> | null = null;
+
+          if (templateId) {
+            const [template] = await tx
+              .select()
+              .from(distributionTemplates)
+              .where(eq(distributionTemplates.id, templateId));
+            if (template) {
+              templateAllocations = template.allocations as Record<string, number>;
             }
-          });
+          }
+
+          if (templateAllocations) {
+            // Template-based distribution
+            const enginesByType: Record<string, typeof availableEngines> = {};
+            availableEngines.forEach((e) => {
+              if (!enginesByType[e.type]) enginesByType[e.type] = [];
+              enginesByType[e.type].push(e);
+            });
+
+            const roundRobinCounters: Record<string, number> = {};
+
+            createdContentItems.forEach((contentItem) => {
+              for (let i = 0; i < enginesPerContent; i++) {
+                const engine = this.pickEngineByTemplate(templateAllocations!, enginesByType, roundRobinCounters, availableEngines);
+                jobValues.push({
+                  contentItemId: contentItem.id,
+                  engineId: engine.id,
+                  status: "queued",
+                });
+              }
+            });
+          } else {
+            // Fallback: Round-robin assignment
+            createdContentItems.forEach((contentItem) => {
+              for (let i = 0; i < enginesPerContent; i++) {
+                const engine = availableEngines[i % availableEngines.length];
+                jobValues.push({
+                  contentItemId: contentItem.id,
+                  engineId: engine.id,
+                  status: "queued",
+                });
+              }
+            });
+          }
 
           // Insert jobs in bulk
           jobs = await tx.insert(publishJobs).values(jobValues).returning();
-
-          // Enqueue jobs (outside transaction to avoid blocking)
-          // Note: We need to defer this until after transaction commits
         }
       }
 
@@ -620,17 +664,52 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
           const enginesPerContent = data.enginesPerContent || 1;
           const jobValues: InsertPublishJob[] = [];
 
-          // Round-robin assignment: distribute engines across content items
-          createdContentItems.forEach((contentItem) => {
-            for (let i = 0; i < enginesPerContent; i++) {
-              const engine = availableEngines[i % availableEngines.length];
-              jobValues.push({
-                contentItemId: contentItem.id,
-                engineId: engine.id,
-                status: "queued",
-              });
+          // Check if campaign has a distribution template
+          let templateAllocations: Record<string, number> | null = null;
+
+          if (campaign.distributionTemplateId) {
+            const [template] = await tx
+              .select()
+              .from(distributionTemplates)
+              .where(eq(distributionTemplates.id, campaign.distributionTemplateId));
+            if (template) {
+              templateAllocations = template.allocations as Record<string, number>;
             }
-          });
+          }
+
+          if (templateAllocations) {
+            // Template-based distribution
+            const enginesByType: Record<string, typeof availableEngines> = {};
+            availableEngines.forEach((e) => {
+              if (!enginesByType[e.type]) enginesByType[e.type] = [];
+              enginesByType[e.type].push(e);
+            });
+
+            const roundRobinCounters: Record<string, number> = {};
+
+            createdContentItems.forEach((contentItem) => {
+              for (let i = 0; i < enginesPerContent; i++) {
+                const engine = this.pickEngineByTemplate(templateAllocations!, enginesByType, roundRobinCounters, availableEngines);
+                jobValues.push({
+                  contentItemId: contentItem.id,
+                  engineId: engine.id,
+                  status: "queued",
+                });
+              }
+            });
+          } else {
+            // Fallback: Round-robin assignment
+            createdContentItems.forEach((contentItem) => {
+              for (let i = 0; i < enginesPerContent; i++) {
+                const engine = availableEngines[i % availableEngines.length];
+                jobValues.push({
+                  contentItemId: contentItem.id,
+                  engineId: engine.id,
+                  status: "queued",
+                });
+              }
+            });
+          }
 
           // Insert jobs in bulk
           jobs = await tx.insert(publishJobs).values(jobValues).returning();
@@ -2223,6 +2302,131 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
 
   async deleteWebhook(id: string): Promise<void> {
     return await this.deleteWebhookConfig(id);
+  }
+
+  private pickEngineByTemplate(
+    allocations: Record<string, number>,
+    enginesByType: Record<string, Engine[]>,
+    roundRobinCounters: Record<string, number>,
+    fallbackEngines: Engine[]
+  ): Engine {
+    const totalWeight = Object.values(allocations).reduce((a, b) => a + b, 0);
+    if (totalWeight === 0) return fallbackEngines[0];
+
+    const rand = Math.random() * totalWeight;
+    let cumulative = 0;
+
+    for (const [platformType, weight] of Object.entries(allocations)) {
+      cumulative += weight;
+      if (rand <= cumulative) {
+        const enginesOfType = enginesByType[platformType];
+        if (enginesOfType && enginesOfType.length > 0) {
+          if (!roundRobinCounters[platformType]) roundRobinCounters[platformType] = 0;
+          const idx = roundRobinCounters[platformType] % enginesOfType.length;
+          roundRobinCounters[platformType]++;
+          return enginesOfType[idx];
+        }
+        break;
+      }
+    }
+
+    // Fallback: if no engines found for selected type, use any available
+    if (!roundRobinCounters["_fallback"]) roundRobinCounters["_fallback"] = 0;
+    const idx = roundRobinCounters["_fallback"] % fallbackEngines.length;
+    roundRobinCounters["_fallback"]++;
+    return fallbackEngines[idx];
+  }
+
+  // Distribution Templates
+  async getAllDistributionTemplates(): Promise<DistributionTemplate[]> {
+    return await db.select().from(distributionTemplates).orderBy(desc(distributionTemplates.createdAt));
+  }
+
+  async getDistributionTemplate(id: string): Promise<DistributionTemplate | undefined> {
+    const [template] = await db.select().from(distributionTemplates).where(eq(distributionTemplates.id, id));
+    return template || undefined;
+  }
+
+  async createDistributionTemplate(template: InsertDistributionTemplate): Promise<DistributionTemplate> {
+    const [created] = await db.insert(distributionTemplates).values(template).returning();
+    return created;
+  }
+
+  async updateDistributionTemplate(id: string, updates: Partial<InsertDistributionTemplate>): Promise<DistributionTemplate | undefined> {
+    const [updated] = await db
+      .update(distributionTemplates)
+      .set(updates)
+      .where(eq(distributionTemplates.id, id))
+      .returning();
+    return updated || undefined;
+  }
+
+  async deleteDistributionTemplate(id: string): Promise<void> {
+    await db.delete(distributionTemplates).where(eq(distributionTemplates.id, id));
+  }
+
+  async seedBuiltInTemplates(): Promise<void> {
+    const existing = await db
+      .select()
+      .from(distributionTemplates)
+      .where(eq(distributionTemplates.isBuiltIn, true));
+
+    if (existing.length > 0) return;
+
+    const builtInTemplates: InsertDistributionTemplate[] = [
+      {
+        name: "All Telegraph",
+        templateType: "all_telegraph",
+        description: "Maximum speed. 100% Telegraph. No limits.",
+        isBuiltIn: true,
+        allocations: { telegraph: 100, wordpress: 0, static_site: 0, github_gist: 0, paste_platform: 0 },
+        maxConcurrency: 10,
+        maxDailyTarget: 1000000,
+        isActive: true,
+      },
+      {
+        name: "Aggressive",
+        templateType: "aggressive",
+        description: "90% Telegraph, 10% WordPress. High volume with minimal diversity.",
+        isBuiltIn: true,
+        allocations: { telegraph: 90, wordpress: 10, static_site: 0, github_gist: 0, paste_platform: 0 },
+        maxConcurrency: 8,
+        maxDailyTarget: 500000,
+        isActive: true,
+      },
+      {
+        name: "Balanced",
+        templateType: "balanced",
+        description: "Organic-looking mix across platforms.",
+        isBuiltIn: true,
+        allocations: { telegraph: 60, wordpress: 25, static_site: 5, github_gist: 5, paste_platform: 5 },
+        maxConcurrency: 5,
+        maxDailyTarget: 100000,
+        isActive: true,
+      },
+      {
+        name: "Stealth",
+        templateType: "stealth",
+        description: "Maximum footprint diversity. Slower but harder to detect.",
+        isBuiltIn: true,
+        allocations: { telegraph: 40, wordpress: 35, static_site: 10, github_gist: 10, paste_platform: 5 },
+        maxConcurrency: 3,
+        maxDailyTarget: 50000,
+        isActive: true,
+      },
+      {
+        name: "WordPress Heavy",
+        templateType: "wordpress_heavy",
+        description: "Prioritizes your own WordPress sites for maximum authority.",
+        isBuiltIn: true,
+        allocations: { telegraph: 20, wordpress: 70, static_site: 5, github_gist: 5, paste_platform: 0 },
+        maxConcurrency: 5,
+        maxDailyTarget: 75000,
+        isActive: true,
+      },
+    ];
+
+    await db.insert(distributionTemplates).values(builtInTemplates);
   }
 }
 
