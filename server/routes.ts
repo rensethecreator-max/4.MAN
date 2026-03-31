@@ -69,6 +69,7 @@ const createCampaignExternalSchema = z.object({
     title: z.string().trim().min(1, "Title required"),
     content: z.string().min(1, "Content required"),
     slug: z.string().trim().optional(),
+    language: z.string().max(10).default("en").optional(),
   })).min(1, "At least one content item required").max(100, "Maximum 100 items per request"),
   autoPublish: z.boolean().default(false),
   publishSettings: z.object({
@@ -83,6 +84,7 @@ const addContentExternalSchema = z.object({
     title: z.string().trim().min(1, "Title required"),
     content: z.string().min(1, "Content required"),
     slug: z.string().trim().optional(),
+    language: z.string().max(10).default("en").optional(),
   })).min(1, "At least one content item required").max(100, "Maximum 100 items per request"),
   autoPublish: z.boolean().default(false),
   publishSettings: z.object({

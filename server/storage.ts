@@ -106,7 +106,7 @@ export interface IStorage {
   updateCampaign(id: string, updates: Partial<Campaign>): Promise<Campaign | undefined>;
   createCampaignWithContent(data: {
     campaign: InsertCampaign;
-    content: Array<{ title: string; content: string; slug?: string }>;
+    content: Array<{ title: string; content: string; slug?: string; language?: string }>;
     autoPublish?: boolean;
     enginesPerContent?: number;
     targetEngines?: string[];
@@ -117,7 +117,7 @@ export interface IStorage {
   }>;
   addContentItemsWithJobs(data: {
     campaignId: string;
-    content: Array<{ title: string; content: string; slug?: string }>;
+    content: Array<{ title: string; content: string; slug?: string; language?: string }>;
     autoPublish?: boolean;
     enginesPerContent?: number;
     targetEngines?: string[];
@@ -473,7 +473,7 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
 
   async createCampaignWithContent(data: {
     campaign: InsertCampaign;
-    content: Array<{ title: string; content: string; slug?: string }>;
+    content: Array<{ title: string; content: string; slug?: string; language?: string }>;
     autoPublish?: boolean;
     enginesPerContent?: number;
     targetEngines?: string[];
@@ -499,6 +499,7 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
         title: item.title,
         htmlBody: item.content,
         slug: item.slug,
+        language: item.language || "en",
       }));
       
       const createdContentItems: ContentItem[] = await tx
@@ -602,7 +603,7 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
 
   async addContentItemsWithJobs(data: {
     campaignId: string;
-    content: Array<{ title: string; content: string; slug?: string }>;
+    content: Array<{ title: string; content: string; slug?: string; language?: string }>;
     autoPublish?: boolean;
     enginesPerContent?: number;
     targetEngines?: string[];
@@ -628,6 +629,7 @@ export class DatabaseStorage implements IStorage, IIndexingStorage {
         title: item.title,
         htmlBody: item.content,
         slug: item.slug,
+        language: item.language || "en",
       }));
       
       const createdContentItems: ContentItem[] = await tx

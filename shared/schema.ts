@@ -219,6 +219,7 @@ export const contentItems = pgTable("content_items", {
   title: text("title").notNull(),
   slug: text("slug"),
   htmlBody: text("html_body").notNull(),
+  language: varchar("language", { length: 10 }).notNull().default("en"),
   tags: text("tags").array(),
   metaJson: jsonb("meta_json"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
